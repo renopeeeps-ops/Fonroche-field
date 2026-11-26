@@ -1,0 +1,118 @@
+:root{
+  --orange:#E8801A; --orange-dark:#c96a0d; --orange-soft:#fff3e6;
+  --ink:#1f2933; --muted:#6b7280; --line:#e3e6ea; --bg:#f3f4f6; --card:#fff;
+  --grey:#94a3b8; --green:#2e9e5b; --green-soft:#e6f6ec; --red:#b42318;
+  --radius:14px;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg);padding-bottom:env(safe-area-inset-bottom)}
+a{color:inherit;text-decoration:none}
+[hidden]{display:none!important}
+
+/* ---- En-tête ---- */
+.top{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:10px;padding:8px 14px;padding-top:calc(8px + env(safe-area-inset-top));background:#fff;border-bottom:3px solid var(--orange)}
+.top .logo{height:40px;width:auto;display:block}
+.titles{flex:1;min-width:0}
+.top h1{margin:0;font-size:1.05rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top .sub{margin:0;font-size:.78rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.me{font-size:.85rem;font-weight:600;padding:6px 10px;border:1px solid var(--line);border-radius:999px;white-space:nowrap;max-width:36vw;overflow:hidden;text-overflow:ellipsis}
+.icon-btn{font-size:1.8rem;line-height:1;width:38px;height:38px;padding:0;border:0;background:transparent;color:var(--orange-dark)}
+main{max-width:1000px;margin:0 auto;padding:14px}
+
+/* ---- Composants ---- */
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin-bottom:14px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+h2{margin:0 0 10px;font-size:1.1rem}
+h3{margin:14px 0 8px;font-size:.98rem}
+.hint{color:var(--muted);font-size:.88rem;margin:6px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+.full{grid-column:1/-1}
+label{display:flex;flex-direction:column;gap:4px;font-size:.82rem;font-weight:600;color:var(--muted)}
+input,select,textarea{font:inherit;color:var(--ink);padding:10px;border:1px solid #cfd4da;border-radius:10px;background:#fff;width:100%}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--orange);border-color:var(--orange)}
+textarea{min-height:70px;resize:vertical}
+button{font:inherit;font-weight:600;padding:10px 14px;border-radius:10px;border:1px solid #cfd4da;background:#fff;color:var(--ink);cursor:pointer}
+button:hover{background:#f1f3f5}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.primary{background:var(--orange);border-color:var(--orange);color:#fff}
+button.primary:hover{background:var(--orange-dark)}
+button.danger{color:var(--red);border-color:#f1b8b3}
+button.small{padding:6px 10px;font-size:.85rem}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.row{display:flex;gap:8px;align-items:center}
+.row>input{flex:1}
+.check{flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:.92rem}
+.check input{width:auto}
+
+.bar{height:8px;border-radius:99px;background:#e5e7eb;overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--orange);border-radius:99px}
+.bar.done>i{background:var(--green)}
+
+.badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:.75rem;font-weight:700;color:#fff;background:var(--grey)}
+.badge.s1{background:var(--orange)}.badge.s2{background:var(--green)}
+
+/* ---- Accueil ---- */
+.ch-card{display:block;cursor:pointer}
+.ch-card:hover{border-color:var(--orange)}
+.ch-card h3{margin:0 0 2px;font-size:1.05rem}
+.ch-meta{display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-size:.82rem;color:var(--muted)}
+.empty{text-align:center;color:var(--muted);padding:26px 10px}
+
+/* ---- Onglets ---- */
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tabs a{flex:1;text-align:center;padding:10px 6px;border-radius:10px;background:#fff;border:1px solid var(--line);font-weight:700;font-size:.9rem}
+.tabs a.on{background:var(--orange);border-color:var(--orange);color:#fff}
+
+/* ---- Carte ---- */
+.mapwrap{position:relative}
+#map{height:min(62vh,560px);border-radius:var(--radius);border:1px solid var(--line);z-index:1}
+.maptools{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:.8rem;color:var(--muted);margin:6px 0}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:4px;vertical-align:-1px;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.25)}
+.dot.s0{background:var(--grey)}.dot.s1{background:var(--orange)}.dot.s2{background:var(--green)}
+.pin{width:30px;height:30px;border-radius:50%;border:3px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:.68rem}
+.pin.s0{background:var(--grey)}.pin.s1{background:var(--orange)}.pin.s2{background:var(--green)}
+
+/* ---- Liste de candélabres ---- */
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.chip{padding:6px 12px;border-radius:99px;border:1px solid var(--line);background:#fff;font-size:.84rem;font-weight:700;cursor:pointer}
+.chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.pole-row{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:10px 12px;background:#fff;border:1px solid var(--line);border-radius:12px;margin-bottom:8px}
+.pole-row:hover{border-color:var(--orange)}
+.pole-row .code{font-weight:800}
+.pole-row .meta{font-size:.78rem;color:var(--muted)}
+.pole-row .pct{font-weight:800;font-size:.9rem;text-align:right}
+
+/* ---- Fiche candélabre ---- */
+.steps{display:grid;gap:12px}
+.step{background:#fff;border:1px solid var(--line);border-left:6px solid var(--grey);border-radius:12px;padding:12px}
+.step.done{border-left-color:var(--green);background:var(--green-soft)}
+.step-head{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.step-head b{font-size:1rem}
+.step-hint{font-size:.82rem;color:var(--muted)}
+.photos{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.photo{position:relative;width:96px;height:96px;border-radius:10px;overflow:hidden;border:1px solid var(--line);cursor:pointer;background:#ddd}
+.photo img{width:100%;height:100%;object-fit:cover;display:block}
+.photo .x{position:absolute;top:3px;right:3px;width:24px;height:24px;padding:0;border-radius:50%;line-height:1;background:rgba(0,0,0,.65);color:#fff;border:0}
+.photo .gps{position:absolute;left:3px;bottom:3px;font-size:.65rem;background:rgba(0,0,0,.6);color:#fff;border-radius:6px;padding:1px 5px}
+.step-meta{font-size:.76rem;color:var(--muted)}
+.agl{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:700;letter-spacing:.5px}
+.qr-box{background:var(--orange-soft);border:1px dashed var(--orange);border-radius:12px;padding:10px 12px;margin-bottom:12px}
+
+.stepcfg{display:grid;grid-template-columns:1fr auto;gap:6px 8px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px}
+.stepcfg .full{grid-column:1/-1}
+
+/* ---- Visionneuse photo ---- */
+#viewer{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px}
+#viewer img{max-width:100%;max-height:82vh;object-fit:contain}
+#viewer p{color:#fff;font-size:.85rem;margin:10px 0 0;text-align:center}
+#viewer button{position:absolute;top:12px;right:12px;font-size:1.4rem}
+
+/* ---- Divers ---- */
+.outbox{position:sticky;top:57px;z-index:25;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--orange-soft);border-bottom:1px solid var(--orange);padding:8px 14px;font-weight:600;font-size:.88rem}
+#busy{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:80}
+.busy-box{background:#fff;padding:18px 26px;border-radius:12px;font-weight:700;max-width:80vw;text-align:center}
+#toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,40px);background:#222;color:#fff;padding:10px 16px;border-radius:999px;opacity:0;transition:.25s;pointer-events:none;z-index:90;max-width:92vw;text-align:center;font-size:.92rem}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+.fab{position:fixed;right:16px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:40;box-shadow:0 4px 14px rgba(0,0,0,.3);border-radius:99px;padding:14px 18px}
+@media (max-width:520px){.top .logo{height:32px}.me span{display:none}}

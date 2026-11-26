@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#E8801A">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Suivi chantier">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="img/icon-192.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <title>Suivi chantier</title>
+  <link rel="stylesheet" href="lib/leaflet.css">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="top">
+    <button id="btnBack" class="icon-btn" type="button" aria-label="Retour" hidden>‹</button>
+    <a href="#/" class="brand"><img src="img/logo.png" alt="Logo" class="logo"></a>
+    <div class="titles">
+      <h1 id="title">Suivi chantier</h1>
+      <p id="subtitle" class="sub"></p>
+    </div>
+    <a href="#/me" id="btnMe" class="me" title="Mon profil et réglages">👤 <span id="meName"></span></a>
+  </header>
+
+  <div id="outbox" class="outbox" role="status" hidden>
+    <span id="outboxTxt"></span>
+    <button id="outboxBtn" type="button" class="primary small">☁️ Envoyer maintenant</button>
+  </div>
+
+  <main id="app"></main>
+
+  <div id="busy" hidden><div class="busy-box" id="busyTxt">Patiente…</div></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="lib/leaflet.js"></script>
+  <script src="lib/jspdf.umd.min.js"></script>
+  <script src="lib/jsQR.js"></script>
+  <script src="js/logo-data.js"></script>
+  <script src="js/core.js"></script>
+  <script src="js/drive.js"></script>
+  <script src="js/exports.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>
