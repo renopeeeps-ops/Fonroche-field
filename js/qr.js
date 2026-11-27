@@ -1,0 +1,113 @@
+/* ==========================================================================
+   Lecture du n° AGL sur une photo : QR code d'abord, puis OCR du texte imprimé en secours.
+   Traitement repris du script Python (agl_qr_ocr.py) : marge blanche autour de l'image, plusieurs échelles,
+   image brute puis binarisée (Otsu), rotations 0/90/180/270, extraction et correction du code (AGL + 11 chiffres).
+   ========================================================================== */
+const RE_AGL_STRICT = /([AF]G[LI1])(\d{6,13})/;
+const RE_AGL_OCR = /([AF]G[LI1])([0-9OQDSBZIL]{6,13})/;
+const DIGIT_FIX = { O: "0", Q: "0", D: "0", I: "1", L: "1", S: "5", B: "8", Z: "2" }; // confusions courantes de l'OCR dans la partie numérique
+
+/* Retourne { code, status } : OK (AGL + 11 chiffres) / CORRIGÉ (trop de chiffres, on garde les 11 premiers) / INCOMPLET (« ? » à la place des chiffres manquants) */
+function extractAglEx(text, strict) {
+  const re = strict ? RE_AGL_STRICT : RE_AGL_OCR;
+  const lines = String(text || "").toUpperCase().split(/\r?\n/).filter((l) => l.trim());
+  for (const cand of [...lines, lines.join(" ")]) {
+    const m = cand.replace(/[^A-Z0-9]/g, "").match(re);
+    if (!m) continue;
+    const prefix = "AGL";
+    let digits = strict ? m[2] : m[2].replace(/[OQDILSBZ]/g, (ch) => DIGIT_FIX[ch]);
+    digits = digits.replace(/\D/g, "");
+    if (digits.length < 11) return { code: prefix + digits + "?".repeat(11 - digits.length), status: "INCOMPLET" };
+    if (digits.length === 11) return { code: prefix + digits, status: "OK" };
+    return { code: prefix + digits.slice(0, 11), status: "CORRIGÉ" };
+  }
+  return { code: "", status: "NON TROUVÉ" };
+}
+function parseAgl(text, strict = true) {
+  const r = extractAglEx(text, strict);
+  if (r.code || !strict) return r;
+  const m = String(text || "").toUpperCase().match(CONFIG.aglPattern); // autre forme de numéro (ex. AGL0042-7B) : on le garde tel quel
+  return m && m[0].length >= 6 ? { code: m[0], status: "LU" } : r;
+}
+const extractAgl = (text) => parseAgl(text, true).code;
+
+/* ---------- Image → canvas ---------- */
+const tick = () => new Promise((r) => setTimeout(r, 0)); // laisse l'écran respirer entre deux essais
+async function toCanvas(file, maxPx) {
+  const img = await loadImage(file);
+  const k = Math.min(1, maxPx / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+function render(src, angle, scale, pad = 50) { // rotation + échelle + marge blanche
+  const sw = Math.max(1, Math.round(src.width * scale)), sh = Math.max(1, Math.round(src.height * scale));
+  const rot = angle === 90 || angle === 270, w = (rot ? sh : sw) + 2 * pad, h = (rot ? sw : sh) + 2 * pad;
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const x = c.getContext("2d", { willReadFrequently: true }); x.fillStyle = "#fff"; x.fillRect(0, 0, w, h);
+  x.save(); x.translate(w / 2, h / 2); x.rotate((angle * Math.PI) / 180); x.drawImage(src, -sw / 2, -sh / 2, sw, sh); x.restore();
+  return c;
+}
+function otsu(imgData) { // binarisation noir/blanc (méthode d'Otsu) : aide quand la photo est ombrée ou peu contrastée
+  const d = imgData.data, n = d.length / 4, hist = new Array(256).fill(0), g = new Uint8Array(n);
+  for (let i = 0; i < n; i++) { const v = (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000 | 0; g[i] = v; hist[v]++; }
+  let sum = 0; for (let t = 0; t < 256; t++) sum += t * hist[t];
+  let sB = 0, wB = 0, best = 0, thr = 127;
+  for (let t = 0; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = n - wB; if (!wF) break; sB += t * hist[t];
+    const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF); if (v > best) { best = v; thr = t; } }
+  const out = new Uint8ClampedArray(d.length);
+  for (let i = 0; i < n; i++) { const v = g[i] > thr ? 255 : 0; out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = v; out[i * 4 + 3] = 255; }
+  return out;
+}
+function jsqrOn(canvas, binarize) {
+  const x = canvas.getContext("2d", { willReadFrequently: true }), id = x.getImageData(0, 0, canvas.width, canvas.height);
+  const r = jsQR(binarize ? otsu(id) : id.data, canvas.width, canvas.height, { inversionAttempts: "attemptBoth" });
+  return r && r.data ? r.data : null;
+}
+
+/* ---------- Lecture du QR code ---------- */
+async function readQr(file, budgetMs = 7000) {
+  const base = await toCanvas(file, 3200), t0 = Date.now(), over = () => Date.now() - t0 > budgetMs;
+  if ("BarcodeDetector" in window) { // détecteur natif (Chrome / Android) : le plus robuste quand il existe
+    try { const r = await new BarcodeDetector({ formats: ["qr_code"] }).detect(render(base, 0, 1)); if (r.length && r[0].rawValue) return r[0].rawValue; } catch {}
+  }
+  const m = Math.max(base.width, base.height);
+  const scales = m > 2400 ? [0.5, 1, 0.25] : m < 1000 ? [1, 2] : [1, 0.5, 1.5];
+  const tryCanvas = async (cv) => { await tick(); return jsqrOn(cv, false) || (await tick(), jsqrOn(cv, true)); };
+  for (const s of scales) { if (over()) return null; const r = await tryCanvas(render(base, 0, s)); if (r) return r; }       // 1. image entière
+  for (const n of [2, 3]) {                                                                                                // 2. découpée en morceaux : QR petit dans une grande photo
+    const tw = base.width / n, th = base.height / n, ov = 0.25;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      if (over()) return null;
+      const x0 = Math.max(0, i * tw - tw * ov), y0 = Math.max(0, j * th - th * ov), w = Math.min(base.width - x0, tw * (1 + 2 * ov)), h = Math.min(base.height - y0, th * (1 + 2 * ov));
+      const c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(base, x0, y0, w, h, 0, 0, w, h);
+      const r = await tryCanvas(render(c, 0, c.width < 700 ? 2 : 1)); if (r) return r;
+    }
+  }
+  for (const a of [90, 270, 180]) for (const s of scales) { if (over()) return null; const r = await tryCanvas(render(base, a, s)); if (r) return r; } // 3. photo tournée
+  return null;
+}
+
+/* ---------- OCR de secours (Tesseract, copié en local dans lib/ocr, chargé seulement au besoin) ---------- */
+let ocrWorker = null, ocrLoading = null;
+function loadScriptOnce(src) { return new Promise((res, rej) => { const s = el("script", { src }); s.onload = res; s.onerror = () => rej(new Error("chargement " + src)); document.head.append(s); }); }
+function getOcr() {
+  if (ocrWorker) return Promise.resolve(ocrWorker);
+  return ocrLoading || (ocrLoading = (async () => {
+    if (!window.Tesseract) await loadScriptOnce("lib/ocr/tesseract.min.js");
+    const abs = (p) => new URL(p, location.href).href;
+    const w = await Tesseract.createWorker("eng", 1, { workerPath: abs("lib/ocr/worker.min.js"), corePath: abs("lib/ocr/"), langPath: abs("lib/ocr/lang/") });
+    await w.setParameters({ tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", tessedit_pageseg_mode: "6" });
+    return (ocrWorker = w);
+  })().catch((e) => { ocrLoading = null; throw e; }));
+}
+async function ocrText(file, budgetMs = 40000) {
+  const w = await getOcr(), base = await toCanvas(file, 1800), t0 = Date.now(); let best = "";
+  for (const a of [0, 90, 270, 180]) {
+    if (Date.now() - t0 > budgetMs) break;
+    const { data } = await w.recognize(render(base, a, 1));
+    const t = (data.text || "").trim(); if (t && !best) best = t;
+    if (extractAglEx(t, false).code) return t;
+  }
+  return best;
+}

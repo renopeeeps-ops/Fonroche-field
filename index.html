@@ -6,11 +6,11 @@
   <meta name="theme-color" content="#150058">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Suivi chantier">
+  <meta name="apple-mobile-web-app-title" content="Fonroche Field">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="img/icon-192.png">
   <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
-  <title>Suivi chantier</title>
+  <title>Fonroche Field</title>
   <link rel="stylesheet" href="lib/leaflet.css">
   <link rel="stylesheet" href="css/style.css">
 </head>
@@ -19,7 +19,7 @@
     <button id="btnBack" class="icon-btn" type="button" aria-label="Retour" hidden>‹</button>
     <a href="#/" class="brand"><img src="img/logo-white.png" alt="Logo" class="logo"></a>
     <div class="titles">
-      <h1 id="title">Suivi chantier</h1>
+      <h1 id="title">Fonroche Field</h1>
       <p id="subtitle" class="sub"></p>
     </div>
     <button id="syncState" class="sync" type="button" hidden></button>
@@ -32,7 +32,7 @@
   </div>
 
   <main id="app"></main>
-  <footer class="foot"><b>Suivi chantier</b><span>Fonroche Lighting · suivi de pose des candélabres</span></footer>
+  <footer class="foot"><b>Fonroche Field</b><span>Fonroche Lighting · suivi de pose des candélabres</span></footer>
 
   <div id="busy" hidden><div class="busy-box" id="busyTxt">Patiente…</div></div>
   <div id="toast" role="status" aria-live="polite"></div>
@@ -45,6 +45,7 @@
   <script src="lib/firebase-auth-compat.js"></script>
   <script src="lib/firebase-firestore-compat.js"></script>
   <script src="js/core.js"></script>
+  <script src="js/qr.js"></script>
   <script src="js/sync.js"></script>
   <script src="js/drive.js"></script>
   <script src="js/reserves.js"></script>

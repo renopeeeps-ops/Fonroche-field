@@ -263,24 +263,6 @@ async function compressPhoto(file, maxPx = CONFIG.photoMaxPx, q = CONFIG.photoQu
   return { blob: await toBlob(c, q), w: c.width, h: c.height };
 }
 
-/* ---------- Lecture du QR code (n° AGL) ---------- */
-async function decodeQr(blob) {
-  const img = await loadImage(blob);
-  for (const maxPx of [1600, 1000, 2400, 600]) {
-    const k = Math.min(1, maxPx / Math.max(img.naturalWidth, img.naturalHeight));
-    const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
-    const c = document.createElement("canvas"); c.width = w; c.height = h;
-    const ctx = c.getContext("2d", { willReadFrequently: true }); ctx.drawImage(img, 0, 0, w, h);
-    const r = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: "attemptBoth" });
-    if (r && r.data) return r.data;
-  }
-  return null;
-}
-function extractAgl(text) {
-  const m = String(text || "").match(CONFIG.aglPattern);
-  return m ? m[0].toUpperCase() : "";
-}
-
 /* Champs d'identification d'un candélabre : le modèle + les champs issus de l'import CSV (propres à chaque chantier) */
 const fieldDefs = (c) => [{ key: "modele", label: "Modèle" }, ...((c && c.champs) || [])];
 const fieldVal = (p, key) => (key === "modele" ? p.modele : (p.extra || {})[key]) || "";

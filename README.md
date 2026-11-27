@@ -1,4 +1,4 @@
-# Suivi chantier – photos par étape, carte, QR AGL, réserves, base partagée
+# Fonroche Field – suivi de pose : photos par étape, carte, QR AGL, réserves, base partagée
 
 Application web (PWA) pour les poseurs et les contrôleurs. Chaque chantier contient des candélabres ; chaque candélabre suit
 5 étapes de pose (**Implantation → Massif → Candélabre → QR Code → Réception**) avec photo, date, auteur et GPS.
@@ -7,10 +7,10 @@ Tout est **partagé en direct** entre les téléphones (Firebase) ; les photos p
 
 ## Utilisation sur le terrain
 
-1. **Accueil** : tableau de bord (candélabres suivis, terminés / en cours / à faire, réserves à lever) puis la liste des chantiers. **＋ Nouveau chantier**.
+1. **Accueil** : tableau de bord (nombre de chantiers, candélabres suivis, terminés / en cours / à faire, réserves en rouge) ; la liste déroulante « Sélection des chantiers » permet de cocher / décocher les chantiers pris en compte (mémorisé sur le téléphone). **＋ Nouveau chantier**.
 2. **Candélabres** : « Créer en série » (ex. PC-001…PC-035) ou, sur place, **Carte → ＋ Candélabre ici** (position GPS prise sur le terrain).
 3. **Fiche d'un candélabre** : pour chaque étape, 📷 *Prendre une photo*. L'étape « Réception » est facultative (case « Marquer comme réalisé »).
-4. **QR Code** : la photo de l'étape QR est lue automatiquement ; le **n° AGL** s'inscrit dans le champ de cette étape (modifiable à la main). Alerte si le numéro existe déjà.
+4. **QR Code** : dès que la photo est ajoutée (appareil photo ou galerie), le QR est lu sur la photo d'origine (marge blanche, plusieurs échelles, découpage en morceaux, binarisation, rotations) ; s'il est illisible, le **texte imprimé est lu par OCR** (confusions O→0, B→8… corrigées). Le **n° AGL** (AGL + 11 chiffres) s'inscrit dans le champ de l'étape avec sa source (« Lu par : QR code / OCR ») ; « 🔳 Relire la dernière photo » relance la lecture. Alerte si le numéro existe déjà. L'OCR (≈ 11 Mo) est téléchargé une fois en arrière-plan puis fonctionne hors connexion.
 5. **Carte** : un point par candélabre (gris à faire, orange en cours, vert terminé, **contour rouge = réserve ouverte**), losanges ⚠ pour les réserves « autre point ».
    Bouton **🛰️ Satellite IGN** : photographies aériennes de l'IGN, zoom jusqu'au niveau 21 (au-delà de 19 l'image est agrandie).
 6. **Réserves** (onglet du chantier, ou depuis une fiche candélabre, ou « ⚠️ Réserve ici » sur la carte) :

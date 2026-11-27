@@ -70,33 +70,56 @@ function onRemoteChange() {
 const bar = (pct) => el("div", { class: "bar" + (pct === 100 ? " done" : "") }, el("i", { style: `width:${pct}%` }));
 
 /* =============================== ACCUEIL =============================== */
-const sectionTitle = (t) => el("div", { class: "section-title" }, t);
-/* Bloc de chiffres clés façon tableau de bord : [{n, label, cls}] */
-const kpiRow = (items) => el("div", { class: "kpis" }, ...items.map((k) => el("div", { class: "kpi " + (k.cls || "") }, el("div", { class: "kpi-n" }, String(k.n)), el("div", { class: "kpi-l" }, k.label))));
+const kpiRow = (items, cls = "") => el("div", { class: "kpis " + cls }, ...items.map((k) => el("div", { class: "kpi " + (k.cls || "") }, el("div", { class: "kpi-n" }, String(k.n)), el("div", { class: "kpi-l" }, k.label))));
+const dashOff = () => { try { return JSON.parse(localStorage.getItem("sc-dash-off") || "[]"); } catch { return []; } }; // chantiers décochés du tableau de bord
+const setDashOff = (a) => { try { localStorage.setItem("sc-dash-off", JSON.stringify(a)); } catch {} };
+let dashOpen = false;
 function allStats(list) {
-  const t = { total: 0, done: 0, started: 0, todo: 0, res: 0 };
+  const t = { chantiers: list.length, total: 0, done: 0, started: 0, todo: 0, resOpen: 0, resTodo: 0 };
   for (const c of list) {
     const ps = polesOf(c.id), pr = ps.map((p) => progress(c, p));
     t.total += ps.length; t.done += pr.filter((x) => x.status === 2).length; t.started += pr.filter((x) => x.status === 1).length; t.todo += pr.filter((x) => x.status === 0).length;
-    t.res += reservesOf(c.id).filter((r) => r.statut !== "validee").length;
+    t.resOpen += reservesOf(c.id).filter((r) => r.statut === "ouverte").length; t.resTodo += reservesOf(c.id).filter((r) => r.statut === "traitee").length;
   }
   return t;
 }
 function viewHome() {
-  setHeader("Suivi chantier", "Mes chantiers", "");
+  setHeader("Fonroche Field", "Mes chantiers", "");
   const app = $("#app");
   const fileIn = el("input", { type: "file", accept: "application/json,.json", hidden: true, onchange: async (e) => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
     try { const c = await importStructure(f); toast("Chantier importé ✔"); go(`#/c/${c.id}/list`); } catch (err) { console.error(err); toast("⚠️ Fichier non reconnu"); }
   } });
-  app.append(sectionTitle("Sélection des chantiers / Tableau de bord"));
-  if (chantiers.length) {
-    const t = allStats(chantiers);
-    app.append(el("div", { class: "card dash" }, el("div", { class: "dash-title" }, "Nombre de candélabres suivis"), el("div", { class: "big" }, String(t.total)),
-      el("div", { class: "dash-title" }, "Avancement de la pose"),
-      kpiRow([{ n: t.done, label: "Terminés", cls: "ok" }, { n: t.started, label: "En cours", cls: "mid" }, { n: t.todo, label: "À faire", cls: "grey" }]),
-      el("div", { class: "dash-title" }, "Réserves à lever"), el("div", { class: "big " + (t.res ? "bad" : "okc") }, String(t.res))));
-  }
+  const dash = el("div"), panel = el("div", { class: "dd-panel" }), cards = el("div");
+  const selected = () => { const off = dashOff(); return chantiers.filter((c) => !off.includes(c.id)); };
+  const drawDash = () => { // le tableau de bord se recalcule dès qu'on coche / décoche un chantier
+    const sel = selected(), t = allStats(sel);
+    trigger.textContent = `Sélection des chantiers (${sel.length}/${chantiers.length}) ${dashOpen ? "▴" : "▾"}`;
+    dash.replaceChildren(!sel.length ? el("div", { class: "card empty" }, "Aucun chantier sélectionné : coche au moins un chantier ci-dessus.") :
+      el("div", { class: "card dash" },
+        el("div", { class: "bigs" },
+          el("div", {}, el("div", { class: "dash-title" }, "Nombre de chantiers"), el("div", { class: "big" }, String(t.chantiers))),
+          el("div", {}, el("div", { class: "dash-title" }, "Candélabres suivis"), el("div", { class: "big" }, String(t.total)))),
+        el("div", { class: "dash-title" }, "Avancement de la pose"),
+        kpiRow([{ n: t.done, label: "Terminés", cls: "ok" }, { n: t.started, label: "En cours", cls: "mid" }, { n: t.todo, label: "À faire", cls: "grey" }]),
+        el("div", { class: "dash-title small" }, "Réserves"),
+        kpiRow([{ n: t.resOpen, label: "Ouvertes", cls: "red" }, { n: t.resTodo, label: "À valider", cls: "red" }], "small")));
+    cards.querySelectorAll(".ch-card").forEach((a) => a.classList.toggle("dim", dashOff().includes(a.dataset.id)));
+  };
+  const trigger = el("button", { type: "button", class: "section-title dd", onclick: () => { dashOpen = !dashOpen; panel.hidden = !dashOpen; drawDash(); } });
+  const drawPanel = () => {
+    panel.replaceChildren(
+      el("div", { class: "btns" },
+        el("button", { type: "button", class: "small", onclick: () => { setDashOff([]); drawPanel(); drawDash(); } }, "Tout cocher"),
+        el("button", { type: "button", class: "small", onclick: () => { setDashOff(chantiers.map((c) => c.id)); drawPanel(); drawDash(); } }, "Tout décocher")),
+      ...chantiers.map((c) => el("label", { class: "check dd-item" },
+        el("input", { type: "checkbox", checked: !dashOff().includes(c.id), onchange: (e) => {
+          const off = dashOff().filter((i) => i !== c.id); if (!e.target.checked) off.push(c.id); setDashOff(off); drawDash();
+        } }), c.nom || "Chantier sans nom", el("span", { class: "hint" }, c.commune ? " · " + c.commune : ""))));
+  };
+  panel.hidden = !dashOpen;
+  if (chantiers.length) { drawPanel(); app.append(trigger, panel, dash); drawDash(); }
+  else app.append(el("div", { class: "section-title" }, "Sélection des chantiers / Tableau de bord"));
   app.append(el("div", { class: "btns" },
     el("button", { class: "primary", type: "button", onclick: async () => {
       const c = newChantier(); await saveChantier(c); chantiers.push(c); go(`#/c/${c.id}/infos`);
@@ -109,13 +132,14 @@ function viewHome() {
   }
   for (const c of [...chantiers].sort((a, b) => b.updated - a.updated)) {
     const s = chantierStats(c), nr = reservesOf(c.id).filter((r) => r.statut !== "validee").length;
-    app.append(el("a", { class: "card ch-card", href: `#/c/${c.id}/map` },
+    cards.append(el("a", { class: "card ch-card", href: `#/c/${c.id}/map`, "data-id": c.id },
       el("h3", {}, c.nom || "Chantier sans nom"),
       el("div", { class: "hint" }, [c.commune, c.client, c.poseur].filter(Boolean).join(" · ") || "—"),
       bar(s.pct),
       el("div", { class: "ch-meta" }, el("span", {}, `${s.done}/${s.planned} candélabres terminés`), el("span", {}, `${s.started} en cours · ${s.pct} %`)),
       nr ? el("div", { class: "ch-res" }, `⚠️ ${nr} réserve${nr > 1 ? "s" : ""} ouverte${nr > 1 ? "s" : ""}`) : null));
   }
+  app.append(cards); drawDash();
 }
 
 /* =============================== CHANTIER =============================== */
@@ -361,15 +385,24 @@ function viewInfos(c) {
 }
 
 /* =============================== CANDÉLABRE =============================== */
-async function handleQr(p, c, blob) {
-  let raw = null;
-  try { raw = await decodeQr(blob); } catch {}
-  if (raw === null) { toast("QR non lu : saisis le n° AGL à la main (ou reprends la photo plus près, bien à plat)", 5200); return; }
-  const agl = extractAgl(raw);
-  if (!agl) { toast(`QR lu (« ${raw.slice(0, 40)} ») mais aucun n° AGL trouvé : saisis-le à la main`, 5500); return; }
-  const dup = polesOf(c.id).find((x) => x.id !== p.id && x.agl === agl);
-  p.agl = agl; await savePole(p);
-  toast(dup ? `⚠️ N° ${agl} déjà attribué à ${dup.code}` : `✅ QR lu : ${agl}`, 4800);
+/* Lit le n° AGL sur la photo (QR code, puis OCR du texte en secours) et l'inscrit dans la fiche. Retourne true si trouvé. */
+async function handleQr(p, c, src, set = () => {}) {
+  set("Lecture du QR code…");
+  let raw = null, ex = { code: "" }, via = "";
+  try { raw = await readQr(src); } catch (e) { console.warn("QR", e); }
+  if (raw) { ex = parseAgl(raw, true); if (ex.code) via = "QR code"; }
+  if (!ex.code) {
+    set("QR non lu : lecture du texte (OCR)… patiente");
+    try { const o = parseAgl(await ocrText(src), false); if (o.code) { ex = o; via = "OCR du texte"; } } catch (e) { console.warn("OCR", e); }
+  }
+  if (!ex.code) {
+    toast(raw ? `QR lu (« ${raw.slice(0, 40)} ») mais aucun n° AGL trouvé : saisis-le à la main` : "N° AGL non lu : reprends la photo plus près, bien à plat, ou saisis-le à la main", 6000);
+    return false;
+  }
+  const dup = polesOf(c.id).find((x) => x.id !== p.id && x.agl === ex.code);
+  p.agl = ex.code; p.aglSrc = via + (ex.status === "OK" || ex.status === "LU" ? "" : " – " + ex.status.toLowerCase()); await savePole(p);
+  toast(dup ? `⚠️ N° ${ex.code} déjà attribué à ${dup.code}` : ex.status === "INCOMPLET" ? `⚠️ ${ex.code} lu partiellement : complète les « ? »` : `✅ ${via} : ${ex.code}`, 5500);
+  return true;
 }
 
 async function addPhotos(p, c, step, files) {
@@ -390,7 +423,7 @@ async function addPhotos(p, c, step, files) {
       if (!hasPos(p) && pos) { p.lat = pos.lat; p.lng = pos.lng; toast("📍 Position du candélabre prise sur la photo", 3000); }
       await savePole(p);
       await enqueuePhoto(c, p, ph);
-      if (step.kind === "qr") { set("Lecture du QR code…"); await handleQr(p, c, comp.blob); }
+      if (step.kind === "qr") await handleQr(p, c, await loadImage(f).then(() => f, () => comp.blob), set); // photo d'origine (pleine résolution)
     }
   }, "Traitement de la photo…");
   await rerender();
@@ -452,11 +485,17 @@ async function viewPole(p) {
       })));
     const aglBox = st.kind === "qr" ? el("div", { class: "qr-box" },
       el("label", {}, "N° AGL lu sur le QR code", el("input", { class: "agl", value: p.agl, placeholder: "AGL… (rempli automatiquement après la photo du QR)", autocapitalize: "characters", onchange: async (e) => {
-        p.agl = e.target.value.trim().toUpperCase(); e.target.value = p.agl;
+        p.agl = e.target.value.trim().toUpperCase(); e.target.value = p.agl; p.aglSrc = p.agl ? "saisie manuelle" : "";
         const dup = p.agl && polesOf(c.id).find((x) => x.id !== p.id && x.agl === p.agl); if (dup) toast(`⚠️ N° déjà attribué à ${dup.code}`);
         await savePole(p);
       } })),
-      el("p", { class: "hint" }, "Prends le QR code en photo : le numéro est lu et inscrit ici. Tu peux aussi le corriger ou le saisir à la main.")) : null;
+      p.agl && p.aglSrc ? el("p", { class: "hint" + (/incomplet|corrigé/.test(p.aglSrc) ? " warn" : "") }, `Lu par : ${p.aglSrc}`) : null,
+      el("div", { class: "btns" }, s.photoIds.length ? el("button", { type: "button", class: "small", onclick: async () => {
+        const m = byId.get(s.photoIds[s.photoIds.length - 1]); const b = m && await getPhotoBlob(m, true).catch(() => null);
+        if (!b) return toast("Photo non disponible sur ce téléphone");
+        await withBusy((set) => handleQr(p, c, b, set), "Lecture…"); rerender();
+      } }, "🔳 Relire la dernière photo") : null),
+      el("p", { class: "hint" }, "Prends le QR code en photo : le numéro est lu et inscrit ici (si le QR est illisible, le texte imprimé est lu par OCR). Tu peux aussi le corriger à la main.")) : null;
     const camera = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; addPhotos(p, c, st, f); } });
     const gallery = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; addPhotos(p, c, st, f); } });
     stepsBox.append(el("div", { class: "step" + (done ? " done" : "") },

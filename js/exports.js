@@ -95,7 +95,7 @@ async function buildDossierPdf(c, setMsg) {
 
   /* --- Page de garde + tableau de synthèse --- */
   let y = M;
-  try { doc.addImage(window.LOGO_DATA, "PNG", M, y, 34, 34 * 345 / 480); } catch {}
+  try { doc.addImage(window.LOGO_DATA, "PNG", M, y, 34, 34 * 434 / 600); } catch {}
   doc.setFont("helvetica", "bold").setFontSize(18).setTextColor(...INK).text("Dossier photographique", M + 42, y + 9);
   doc.setFontSize(12).setTextColor(...ORANGE).text(c.nom || "Chantier", M + 42, y + 16);
   doc.setFont("helvetica", "normal").setFontSize(9.5).setTextColor(...GREY);
@@ -103,7 +103,7 @@ async function buildDossierPdf(c, setMsg) {
     ["Période", [c.debut && frDate(c.debut), c.fin && frDate(c.fin)].filter(Boolean).join(" → ")], ["Édité le", frDate(today())]];
   let iy = y + 22;
   for (const [k, v] of info) if (v) { doc.text(`${k} : ${v}`, M + 42, iy); iy += 4.8; }
-  y = Math.max(y + 34 * 345 / 480, iy) + 6;
+  y = Math.max(y + 34 * 434 / 600, iy) + 6;
   doc.setDrawColor(...INK).setLineWidth(0.5).line(M, y, PW - M, y); y += 7;
   doc.setFont("helvetica", "bold").setFontSize(11).setTextColor(...INK)
     .text(`${st.done} candélabre(s) terminé(s) sur ${st.planned} prévu(s) – avancement global ${st.pct} %`, M, y); y += 8;
