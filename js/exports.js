@@ -8,13 +8,14 @@ const photoBlob = (ph) => new Blob([ph.buf], { type: ph.type || "image/jpeg" });
 /* ---------- CSV ---------- */
 function buildCsv(c) {
   const esc = (v) => { v = v == null ? "" : String(v); return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  const head = ["Chantier", "Commune", "Client", "Poseur", "Candélabre", "N° AGL", "Latitude", "Longitude", "Avancement (%)", "Statut",
-    ...c.etapes.flatMap((st) => [`${st.label} - date`, `${st.label} - photos`]), "Notes"];
+  const head = ["Chantier", "Commune", "Client", "Poseur", "Candélabre", "N° AGL", ...fieldDefs(c).map((f) => f.label), "Latitude", "Longitude", "Avancement (%)", "Statut",
+    ...c.etapes.flatMap((st) => [`${st.label} - date`, `${st.label} - photos`]), "Réserves ouvertes", "Réserves (total)", "Notes"];
   const rows = [head];
   for (const p of polesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))) {
     const pr = progress(c, p);
-    rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.agl, p.lat, p.lng, pr.pct, STATUS[pr.status],
-      ...c.etapes.flatMap((st) => { const s = p.steps[st.id]; return [s && s.date ? frDate(s.date) : "", s ? s.photoIds.length : 0]; }), p.notes]);
+    rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.agl, ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
+      ...c.etapes.flatMap((st) => { const s = p.steps[st.id]; return [s && s.date ? frDate(s.date) : "", s ? s.photoIds.length : 0]; }),
+      reservesOfPole(p.id).filter(isOpenRes).length, reservesOfPole(p.id).length, p.notes]);
   }
   return "﻿" + rows.map((r) => r.map(esc).join(";")).join("\r\n");
 }
@@ -24,6 +25,62 @@ async function exportCsv(c) {
   download(blob, name);
   if (await enqueueFile(c, "csv", name, blob, "text/csv")) toast(navigator.onLine ? "☁️ CSV mis en file d’envoi vers Drive" : "📴 CSV gardé, envoi au retour du réseau");
   else toast("CSV téléchargé");
+  autoFlush();
+}
+
+const csvEsc = (v) => { v = v == null ? "" : String(v); return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+function buildReservesCsv(c) {
+  const rows = [["Chantier", "Réserve", "Type", "Candélabre / point", "N° AGL", "Gravité", "Statut", "Description", "À reprendre par", "Créée le", "Créée par",
+    "Dernière action", "Latitude", "Longitude", "Photos constat", "Photos correction"]];
+  for (const r of reservesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))) {
+    const pole = r.kind === "candelabre" ? poleById(r.poleId) : null, pos = resPos(r);
+    const last = Object.values(r.histo || {}).sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+    rows.push([c.nom, r.code, r.kind === "candelabre" ? "Candélabre" : "Autre point", resPlace(r), pole ? pole.agl : "", r.gravite, RES_LABEL[r.statut], r.description, r.assigne,
+      frDate(r.created), r.createdBy, last ? `${last.action} (${frDate(last.date)}${last.auteur ? ", " + last.auteur : ""})` : "", pos ? pos.lat : "", pos ? pos.lng : "",
+      metasOfReserve(r.id, "constat").length, metasOfReserve(r.id, "correction").length]);
+  }
+  return "\ufeff" + rows.map((r) => r.map(csvEsc).join(";")).join("\r\n");
+}
+async function exportReservesCsv(c) {
+  const blob = new Blob([buildReservesCsv(c)], { type: "text/csv;charset=utf-8" });
+  const name = `Réserves - ${baseName(c)}.csv`;
+  download(blob, name);
+  if (await enqueueFile(c, "csv-reserves", name, blob, "text/csv")) toast(navigator.onLine ? "☁️ CSV mis en file d’envoi vers Drive" : "📴 CSV gardé, envoi au retour du réseau"); else toast("CSV des réserves téléchargé");
+  autoFlush();
+}
+
+/* Export JSON complet : toutes les données du chantier, pour les réutiliser ailleurs (SIG, base de données, autre outil) */
+function buildJson(c) {
+  const driveUrl = (m) => (m.driveId ? "https://drive.google.com/file/d/" + m.driveId + "/view" : "");
+  const photo = (m) => ({ id: m.id, date: m.date, auteur: m.auteur, latitude: m.lat, longitude: m.lng, precision_m: m.acc, drive: driveUrl(m) });
+  return {
+    app: "suivi-chantier", format: "export-complet", version: 2, exporte_le: nowIso(),
+    chantier: { id: c.id, nom: c.nom, client: c.client, commune: c.commune, poseur: c.poseur, debut: c.debut, fin: c.fin, prevu: c.prevu,
+      champs: (c.champs || []).map((f) => f.label),
+      etapes: c.etapes.map((e, i) => ({ ordre: i + 1, id: e.id, nom: e.label, aide: e.hint || "", photo_obligatoire: e.photoRequired !== false, lecture_qr: e.kind === "qr" })),
+      dossier_drive: (c.drive && c.drive.folderUrl) || "" },
+    candelabres: polesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true })).map((p) => {
+      const pr = progress(c, p);
+      return { id: p.id, code: p.code, numero_agl: p.agl, modele: p.modele || "", champs: Object.fromEntries((c.champs || []).map((f) => [f.label, fieldVal(p, f.key)])), latitude: p.lat, longitude: p.lng, avancement_pct: pr.pct, statut: STATUS[pr.status], notes: p.notes,
+        etapes: c.etapes.map((e) => { const s = p.steps[e.id]; return { etape: e.label, realisee: stepDone(p, e), date: s && s.date || "", auteur: s && s.auteur || "", commentaire: s && s.comment || "",
+          photos: pmetas.filter((m) => m.poleId === p.id && m.stepId === e.id && !m.reserveId).sort(byDate).map(photo) }; }),
+        reserves: reservesOfPole(p.id).map((r) => r.code) };
+    }),
+    reserves: reservesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true })).map((r) => {
+      const pos = resPos(r), pole = r.kind === "candelabre" ? poleById(r.poleId) : null;
+      return { id: r.id, code: r.code, type: r.kind === "candelabre" ? "candelabre" : "autre_point", candelabre: pole ? pole.code : "", numero_agl: pole ? pole.agl : "", intitule: r.titre,
+        description: r.description, gravite: r.gravite, statut: r.statut, a_reprendre_par: r.assigne, cree_le: new Date(r.created).toISOString(), cree_par: r.createdBy,
+        latitude: pos ? pos.lat : "", longitude: pos ? pos.lng : "",
+        photos_constat: metasOfReserve(r.id, "constat").map(photo), photos_correction: metasOfReserve(r.id, "correction").map(photo),
+        historique: Object.values(r.histo || {}).sort((a, b) => String(a.date).localeCompare(String(b.date))) };
+    }),
+  };
+}
+async function exportJson(c) {
+  const blob = new Blob([JSON.stringify(buildJson(c), null, 1)], { type: "application/json" });
+  const name = `Export complet - ${baseName(c)}.json`;
+  download(blob, name);
+  if (await enqueueFile(c, "json", name, blob, "application/json")) toast(navigator.onLine ? "☁️ JSON mis en file d’envoi vers Drive" : "📴 JSON gardé, envoi au retour du réseau"); else toast("Export JSON téléchargé");
   autoFlush();
 }
 
@@ -77,8 +134,7 @@ async function buildDossierPdf(c, setMsg) {
   for (let i = 0; i < ps.length; i++) {
     const p = ps[i], pr = progress(c, p);
     if (setMsg) setMsg(`Dossier PDF… candélabre ${i + 1}/${ps.length}`);
-    const photos = await DB.by("photos", "poleId", p.id);
-    const byId = new Map(photos.map((x) => [x.id, x]));
+    const byId = new Map(pmetas.filter((x) => x.poleId === p.id && x.stepId).map((x) => [x.id, x]));
     for (let off = 0; off < Math.max(c.etapes.length, 1); off += perPage) {
       doc.addPage(); y = M;
       doc.setFillColor(...ORANGE).rect(0, 0, PW, 3, "F");
@@ -98,7 +154,9 @@ async function buildDossierPdf(c, setMsg) {
         const ph = s && s.photoIds.length ? byId.get(s.photoIds[0]) : null;
         if (ph) {
           try {
-            const small = await compressPhoto(photoBlob(ph), CONFIG.pdfPhotoPx, 0.75);
+            const src = await getPhotoBlob(ph, false);
+            if (!src) throw new Error("photo non chargée");
+            const small = await compressPhoto(src, CONFIG.pdfPhotoPx, 0.75);
             const maxW = cellW - 4, maxH = cellH - 15;
             const r = Math.min(maxW / small.w, maxH / small.h), w = small.w * r, h = small.h * r;
             doc.addImage(await blobToDataUrl(small.blob), "JPEG", x + 2 + (maxW - w) / 2, cy + 6.5 + (maxH - h) / 2, w, h);
@@ -118,12 +176,59 @@ async function buildDossierPdf(c, setMsg) {
       }
     }
   }
+  /* --- Réserves : tableau puis une page par réserve --- */
+  const rs = reservesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }));
+  if (rs.length) {
+    doc.addPage(); y = M; doc.setFillColor(192, 57, 43).rect(0, 0, PW, 3, "F");
+    doc.setFont("helvetica", "bold").setFontSize(16).setTextColor(...INK).text("Réserves", M, y + 7);
+    doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(...GREY).text(`${rs.filter(isOpenRes).length} à lever sur ${rs.length}`, M, y + 13); y += 20;
+    for (const r of rs) {
+      if (y > PH - M - 12) { doc.addPage(); y = M; }
+      const col = r.statut === "validee" ? [46, 158, 91] : r.statut === "traitee" ? ORANGE : [192, 57, 43];
+      doc.setFont("helvetica", "bold").setFontSize(9).setTextColor(...INK).text(`${r.code}  ${resPlace(r)}`.slice(0, 60), M, y + 4);
+      doc.setTextColor(...col).text(RES_LABEL[r.statut], PW - M, y + 4, { align: "right" });
+      doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(...GREY).text(doc.splitTextToSize(`${r.gravite} – ${r.description || ""}`, CW).slice(0, 2), M, y + 8.5);
+      doc.setDrawColor(230, 232, 236).setLineWidth(0.2).line(M, y + 15, PW - M, y + 15); y += 17;
+    }
+    for (let i = 0; i < rs.length; i++) {
+      const r = rs[i]; if (setMsg) setMsg(`Dossier PDF… réserve ${i + 1}/${rs.length}`);
+      doc.addPage(); y = M; doc.setFillColor(192, 57, 43).rect(0, 0, PW, 3, "F");
+      doc.setFont("helvetica", "bold").setFontSize(16).setTextColor(...INK).text(`${r.code} – ${resPlace(r)}`.slice(0, 55), M, y + 7);
+      doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(...GREY).text(`${c.nom || ""}${c.commune ? " · " + c.commune : ""}`, M, y + 12.5);
+      doc.setFont("helvetica", "bold").text(`${RES_LABEL[r.statut]} · ${r.gravite}`, PW - M, y + 7, { align: "right" });
+      y += 18; doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(...INK);
+      const lines = doc.splitTextToSize(r.description || "(sans description)", CW).slice(0, 6); doc.text(lines, M, y); y += lines.length * 4.6 + 3;
+      if (r.assigne) { doc.setFontSize(9).setTextColor(...GREY).text(`À reprendre par : ${r.assigne}`, M, y); y += 6; }
+      for (const [phase, title] of [["constat", "Constat"], ["correction", "Correction"]]) {
+        const ms = metasOfReserve(r.id, phase).slice(0, 3);
+        doc.setFont("helvetica", "bold").setFontSize(10).setTextColor(...INK).text(title, M, y + 4); y += 6;
+        const w = (CW - 8) / 3, h = 58;
+        if (!ms.length) { doc.setFont("helvetica", "italic").setFontSize(9).setTextColor(...GREY).text("Pas de photo", M, y + 4); y += 10; continue; }
+        for (let k = 0; k < ms.length; k++) {
+          try {
+            const src = await getPhotoBlob(ms[k], false); if (!src) throw new Error("x");
+            const small = await compressPhoto(src, CONFIG.pdfPhotoPx, 0.75), q = Math.min(w / small.w, h / small.h);
+            doc.addImage(await blobToDataUrl(small.blob), "JPEG", M + k * (w + 4), y, small.w * q, small.h * q);
+          } catch { doc.setFillColor(245, 246, 248).rect(M + k * (w + 4), y, w, h, "F"); doc.setFontSize(8).setTextColor(...GREY).text("Photo non chargée", M + k * (w + 4) + 3, y + 8); }
+        }
+        y += h + 6;
+      }
+      const hs = Object.values(r.histo || {}).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      doc.setFont("helvetica", "bold").setFontSize(10).setTextColor(...INK).text("Historique", M, y + 4); y += 7;
+      doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(...GREY);
+      for (const h2 of hs.slice(-6)) { const t = doc.splitTextToSize(`${frDate(h2.date)} · ${h2.auteur} – ${h2.action}${h2.comment ? " : " + h2.comment : ""}`, CW).slice(0, 2); if (y > PH - M - 8) break; doc.text(t, M, y); y += t.length * 4 + 1; }
+    }
+  }
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFont("helvetica", "normal").setFontSize(8).setTextColor(...GREY).text(`Page ${i} / ${n}`, PW - M, PH - 6, { align: "right" }); }
   return doc.output("blob");
 }
 async function exportPdf(c) {
   try {
+    if (driveEnabled() && navigator.onLine) { // photos prises par un collègue : on les récupère depuis Drive (une confirmation Google peut s'ouvrir)
+      let miss = 0; for (const m of pmetas.filter((x) => x.chantierId === c.id && x.driveId)) { const r = await DB.get("photos", m.id); if (!r || !r.buf) miss++; }
+      if (miss) { try { await getDriveToken(true); } catch (e) { toast("⚠️ Google non confirmé : les photos des collègues seront absentes du PDF", 5000); } }
+    }
     const blob = await withBusy((set) => buildDossierPdf(c, set), "Génération du dossier PDF…");
     const name = `Dossier photo - ${baseName(c)}.pdf`;
     download(blob, name);
@@ -136,9 +241,9 @@ async function exportPdf(c) {
 /* ---------- Structure du chantier (JSON, sans les photos) ---------- */
 function exportStructure(c) {
   const data = { app: "suivi-chantier", version: 1,
-    chantier: { nom: c.nom, client: c.client, commune: c.commune, poseur: c.poseur, debut: c.debut, fin: c.fin, prevu: c.prevu,
+    chantier: { nom: c.nom, client: c.client, commune: c.commune, poseur: c.poseur, debut: c.debut, fin: c.fin, prevu: c.prevu, champs: c.champs || [],
       etapes: c.etapes.map(({ label, hint, photoRequired, kind }) => ({ label, hint, photoRequired, kind })) },
-    candelabres: polesOf(c.id).map((p) => ({ code: p.code, agl: p.agl, lat: p.lat, lng: p.lng, notes: p.notes })) };
+    candelabres: polesOf(c.id).map((p) => ({ code: p.code, agl: p.agl, modele: p.modele || "", extra: p.extra || {}, lat: p.lat, lng: p.lng, notes: p.notes })) };
   download(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }), `Structure - ${baseName(c)}.json`);
 }
 async function importStructure(file) {
@@ -147,6 +252,6 @@ async function importStructure(file) {
   const c = Object.assign(newChantier(), data.chantier, { id: uid(), drive: { folderName: "", files: {} }, created: Date.now() });
   c.etapes = (data.chantier.etapes || CONFIG.etapes).map((e) => ({ id: uid(), label: e.label, hint: e.hint || "", photoRequired: e.photoRequired !== false, ...(e.kind ? { kind: e.kind } : {}) }));
   await saveChantier(c); chantiers.push(c);
-  for (const x of data.candelabres || []) { const p = Object.assign(newPole(c.id, x.code), { agl: x.agl || "", lat: x.lat ?? "", lng: x.lng ?? "", notes: x.notes || "" }); await savePole(p); poles.push(p); }
+  for (const x of data.candelabres || []) { const p = Object.assign(newPole(c.id, x.code), { agl: x.agl || "", modele: x.modele || "", extra: x.extra || {}, lat: x.lat ?? "", lng: x.lng ?? "", notes: x.notes || "" }); await savePole(p); poles.push(p); }
   return c;
 }

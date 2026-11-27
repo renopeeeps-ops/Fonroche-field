@@ -2,13 +2,13 @@
    Fichiers de l'appli : réseau d'abord (toujours à jour), copie locale en secours.
    Fonds de carte : gardés au fil de l'eau (zones déjà consultées) pour rester visibles hors connexion.
    Après une modification du code, change VERSION pour forcer la mise à jour du cache. */
-const VERSION = 'v1';
+const VERSION = 'v3';
 const CACHE = 'suivi-chantier-' + VERSION;
 const TILES = 'suivi-chantier-tiles';
 const MAX_TILES = 1500;
-const FILES = ['./', 'index.html', 'manifest.json', 'css/style.css', 'js/core.js', 'js/drive.js', 'js/exports.js', 'js/ui.js', 'js/logo-data.js',
-  'lib/leaflet.js', 'lib/leaflet.css', 'lib/jspdf.umd.min.js', 'lib/jsQR.js', 'img/logo.png', 'img/icon-192.png', 'img/icon-512.png', 'img/apple-touch-icon.png'];
-const TILE_HOSTS = /(^|\.)(tile\.openstreetmap\.org|arcgisonline\.com)$/;
+const FILES = ['./', 'index.html', 'manifest.json', 'css/style.css', 'js/core.js', 'js/sync.js', 'js/drive.js', 'js/reserves.js', 'js/import.js', 'js/exports.js', 'js/ui.js', 'js/logo-data.js',
+  'lib/leaflet.js', 'lib/leaflet.css', 'lib/jspdf.umd.min.js', 'lib/jsQR.js', 'lib/firebase-app-compat.js', 'lib/firebase-auth-compat.js', 'lib/firebase-firestore-compat.js', 'img/logo-white.png', 'img/logo.png', 'img/icon-192.png', 'img/icon-512.png', 'img/apple-touch-icon.png'];
+const TILE_HOSTS = /(^|\.)(tile\.openstreetmap\.org|arcgisonline\.com|data\.geopf\.fr)$/;
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => Promise.all(FILES.map((f) => c.add(f).catch(() => null)))).then(() => self.skipWaiting()));

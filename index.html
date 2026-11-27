@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#E8801A">
+  <meta name="theme-color" content="#150058">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Suivi chantier">
@@ -17,11 +17,12 @@
 <body>
   <header class="top">
     <button id="btnBack" class="icon-btn" type="button" aria-label="Retour" hidden>‹</button>
-    <a href="#/" class="brand"><img src="img/logo.png" alt="Logo" class="logo"></a>
+    <a href="#/" class="brand"><img src="img/logo-white.png" alt="Logo" class="logo"></a>
     <div class="titles">
       <h1 id="title">Suivi chantier</h1>
       <p id="subtitle" class="sub"></p>
     </div>
+    <button id="syncState" class="sync" type="button" hidden></button>
     <a href="#/me" id="btnMe" class="me" title="Mon profil et réglages">👤 <span id="meName"></span></a>
   </header>
 
@@ -31,6 +32,7 @@
   </div>
 
   <main id="app"></main>
+  <footer class="foot"><b>Suivi chantier</b><span>Fonroche Lighting · suivi de pose des candélabres</span></footer>
 
   <div id="busy" hidden><div class="busy-box" id="busyTxt">Patiente…</div></div>
   <div id="toast" role="status" aria-live="polite"></div>
@@ -39,8 +41,14 @@
   <script src="lib/jspdf.umd.min.js"></script>
   <script src="lib/jsQR.js"></script>
   <script src="js/logo-data.js"></script>
+  <script src="lib/firebase-app-compat.js"></script>
+  <script src="lib/firebase-auth-compat.js"></script>
+  <script src="lib/firebase-firestore-compat.js"></script>
   <script src="js/core.js"></script>
+  <script src="js/sync.js"></script>
   <script src="js/drive.js"></script>
+  <script src="js/reserves.js"></script>
+  <script src="js/import.js"></script>
   <script src="js/exports.js"></script>
   <script src="js/ui.js"></script>
 </body>

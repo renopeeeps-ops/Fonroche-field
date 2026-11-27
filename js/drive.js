@@ -30,9 +30,14 @@ function loadGis() {
   return gisPromise;
 }
 /* interactive = true : peut ouvrir la fenêtre Google (à appeler depuis un clic). false : tentative silencieuse. */
+let tokenInflight = null;
 function getDriveToken(interactive = true) {
   if (tokenValid()) return Promise.resolve(driveToken);
   if (!navigator.onLine) return Promise.reject(new Error("pas de connexion"));
+  if (tokenInflight) return tokenInflight; // plusieurs vignettes à la fois : une seule demande à Google
+  return (tokenInflight = requestToken(interactive).finally(() => { tokenInflight = null; }));
+}
+function requestToken(interactive) {
   return loadGis().then(() => new Promise((resolve, reject) => {
     const client = google.accounts.oauth2.initTokenClient({
       client_id: CONFIG.googleClientId,
@@ -108,6 +113,15 @@ async function enqueuePhoto(c, p, photo, force = false) {
   await saveChantier(c);
   refreshOutbox();
 }
+async function enqueueReservePhoto(c, r, photo, force = false) { // dossier « Réserves / R-001 »
+  if (!force && !driveWanted()) return;
+  const n = metasOfReserve(r.id, photo.phase).findIndex((x) => x.id === photo.id) + 1;
+  const name = fileSafe(`${r.code} (${resPlace(r)}) - ${photo.phase} - ${n}`) + ".jpg";
+  await DB.put("outbox", { id: c.id + "|" + photo.id, chantierId: c.id, key: photo.id, kind: "photo", photoId: photo.id, name, mime: "image/jpeg",
+    path: [CONFIG.driveRootFolder, chantierFolderName(c), "Réserves", fileSafe(r.code)], created: Date.now() });
+  await saveChantier(c);
+  refreshOutbox();
+}
 async function enqueueFile(c, kind, name, blob, mime) { // CSV ou PDF : le dernier remplace le précédent
   if (!driveWanted()) return false;
   await DB.put("outbox", { id: c.id + "|" + kind, chantierId: c.id, key: kind, kind, name, mime, data: await blob.arrayBuffer(),
@@ -116,13 +130,13 @@ async function enqueueFile(c, kind, name, blob, mime) { // CSV ou PDF : le derni
   refreshOutbox();
   return true;
 }
-async function enqueueUnsentPhotos(c) { // photos prises avant l'activation de Drive
+async function enqueueUnsentPhotos(c) { // photos prises avant l'activation de Drive (uniquement celles qui sont sur cet appareil)
   let n = 0;
-  for (const p of polesOf(c.id)) {
-    for (const ph of await DB.by("photos", "poleId", p.id)) {
-      if (c.drive && c.drive.files[ph.id]) continue;
-      await enqueuePhoto(c, p, ph, true); n++;
-    }
+  const queued = new Set((await DB.all("outbox")).map((o) => o.id));
+  for (const m of pmetas.filter((x) => x.chantierId === c.id && !x.driveId && !queued.has(c.id + "|" + x.id))) {
+    const rec = await DB.get("photos", m.id); if (!rec || !rec.buf) continue;
+    if (m.reserveId) { const r = reserveById(m.reserveId); if (r) { await enqueueReservePhoto(c, r, m, true); n++; } }
+    else { const p = poleById(m.poleId); if (p) { await enqueuePhoto(c, p, m, true); n++; } }
   }
   return n;
 }
@@ -141,11 +155,12 @@ async function flushOutbox(token, onProgress) {
       if (!c) { await DB.del("outbox", it.id); continue; } // chantier supprimé
       if (!c.drive) c.drive = { folderName: "", files: {} };
       const known = c.drive.files[it.key];
-      let blob;
+      let blob, meta = null;
       if (it.kind === "photo") {
-        if (known) { await DB.del("outbox", it.id); continue; }
+        meta = pmetas.find((x) => x.id === it.photoId);
+        if (!meta || meta.driveId) { await DB.del("outbox", it.id); continue; } // photo supprimée ou déjà sur Drive
         const ph = await DB.get("photos", it.photoId);
-        if (!ph) { await DB.del("outbox", it.id); continue; } // photo supprimée entre-temps
+        if (!ph || !ph.buf) { await DB.del("outbox", it.id); continue; }
         blob = new Blob([ph.buf], { type: ph.type || "image/jpeg" });
       } else blob = new Blob([it.data], { type: it.mime });
       let folder = await ensurePath(token, it.path), r;
@@ -155,9 +170,12 @@ async function flushOutbox(token, onProgress) {
         resetFolderCache(); folder = await ensurePath(token, it.path);
         r = await driveSend(token, folder.id, it.name, blob, it.mime, null);
       }
-      c.drive.files[it.key] = r.id;
-      if (it.kind !== "photo") c.drive.folderUrl = "https://drive.google.com/drive/folders/" + (await ensurePath(token, [CONFIG.driveRootFolder, c.drive.folderName])).id;
-      await saveChantier(c);
+      if (meta) { meta.driveId = r.id; await savePmeta(meta); } // l'identifiant Drive est partagé avec les collègues
+      else {
+        c.drive.files[it.key] = r.id;
+        c.drive.folderUrl = "https://drive.google.com/drive/folders/" + (await ensurePath(token, [CONFIG.driveRootFolder, c.drive.folderName])).id;
+        await saveChantier(c);
+      }
       await DB.del("outbox", it.id);
       sent++;
     }
@@ -213,4 +231,20 @@ function initOffline() {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) autoFlush(true); });
   if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW", e)));
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch {}
+}
+
+/* ---------- Lire une photo : copie locale, sinon téléchargement depuis Drive (photo prise sur un autre téléphone) ---------- */
+let silentBlockUntil = 0;
+async function getPhotoBlob(m, interactive = false) {
+  const rec = await DB.get("photos", m.id);
+  if (rec && rec.buf) return new Blob([rec.buf], { type: rec.type || "image/jpeg" });
+  if (!m.driveId || !driveEnabled() || !navigator.onLine) return null;
+  if (!interactive && Date.now() < silentBlockUntil) return null;
+  let token;
+  try { token = await getDriveToken(interactive); } catch (e) { if (!interactive) silentBlockUntil = Date.now() + 30000; throw e; }
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${m.driveId}?alt=media`, { headers: { Authorization: "Bearer " + token } });
+  if (!r.ok) { if (r.status === 401) dropToken(); return null; }
+  const buf = await r.arrayBuffer();
+  await DB.put("photos", { id: m.id, buf, type: "image/jpeg" }); // gardée sur cet appareil ensuite
+  return new Blob([buf], { type: "image/jpeg" });
 }

@@ -9,14 +9,11 @@ const CONFIG = {
   /* Étapes proposées pour tout nouveau chantier (modifiables ensuite par chantier).
      kind: "qr" = l'étape dont la photo est lue pour récupérer le n° AGL. */
   etapes: [
-    { label: "Implantation",   hint: "Emplacement avant travaux",       photoRequired: true },
-    { label: "Terrassement",   hint: "Fouille réalisée",                photoRequired: true },
-    { label: "Massif",         hint: "Massif coulé et fourreaux",       photoRequired: true },
-    { label: "Candélabre",     hint: "Mât installé",                    photoRequired: true },
-    { label: "Équipement",     hint: "Luminaire et panneau solaire",    photoRequired: true },
-    { label: "QR Code",        hint: "QR code posé et lisible (n° AGL)", photoRequired: true, kind: "qr" },
-    { label: "Mise en service", hint: "Candélabre fonctionnel",         photoRequired: true },
-    { label: "Réception",      hint: "Installation terminée",           photoRequired: true },
+    { label: "Implantation",   hint: "Emplacement avant travaux",                         photoRequired: true },
+    { label: "Massif",         hint: "Massif coulé et fourreaux",                         photoRequired: true },
+    { label: "Candélabre",     hint: "Mât + luminaire + panneau + batterie installés",    photoRequired: true },
+    { label: "QR Code",        hint: "QR code posé et lisible : il est lu automatiquement", photoRequired: true, kind: "qr" },
+    { label: "Réception",      hint: "Installation terminée (photo facultative)",         photoRequired: false },
   ],
   codePrefix: "PC-",          // préfixe des candélabres créés en série
   aglPattern: /AGL[A-Z0-9\-_.]*/i, // forme du numéro à extraire du QR code
@@ -24,11 +21,27 @@ const CONFIG = {
   photoQualite: 0.8,          // qualité JPEG
   pdfPhotoPx: 900,            // taille des photos dans le dossier PDF
   tilesPlan: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-  tilesSat: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+  /* Satellite IGN (Géoplateforme, gratuit, sans clé) : photos aériennes très détaillées, zoom possible jusqu'au niveau 21 */
+  tilesSat: "https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg",
+  satNativeZoom: 19, mapMaxZoom: 21,
 
   /* Google Drive : colle ici l'ID client OAuth (le même que l'appli Réception convient). Vide = désactivé. */
   googleClientId: "",
   driveRootFolder: "Suivi chantier – Photos",
+
+  /* Base partagée (Firebase) : colle ici la configuration de ton projet Firebase (voir README, étape « Base partagée »).
+     Laisse apiKey vide = l'appli reste 100 % locale (comme l'étape 1). */
+  firebase: {
+    apiKey: "",
+    authDomain: "",
+    projectId: "",
+    storageBucket: "",
+    messagingSenderId: "",
+    appId: "",
+  },
+
+  /* Réserves */
+  gravites: ["Mineure", "Majeure", "Bloquante"],
 };
 
 /* ---------- Utilitaires ---------- */
@@ -76,14 +89,28 @@ function download(blob, name) {
 const DB = (() => {
   let dbp;
   const open = () => dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open("suivi-chantier", 1);
-    r.onupgradeneeded = () => {
-      const db = r.result;
-      db.createObjectStore("chantiers", { keyPath: "id" });
-      db.createObjectStore("poles", { keyPath: "id" }).createIndex("chantierId", "chantierId");
-      const ph = db.createObjectStore("photos", { keyPath: "id" });
-      ph.createIndex("poleId", "poleId"); ph.createIndex("chantierId", "chantierId");
-      db.createObjectStore("outbox", { keyPath: "id" }); // fichiers en attente d'envoi vers Drive
+    const r = indexedDB.open("suivi-chantier", 2);
+    r.onupgradeneeded = (ev) => {
+      const db = r.result, t = r.transaction, old = ev.oldVersion;
+      if (old < 1) {
+        db.createObjectStore("chantiers", { keyPath: "id" });
+        db.createObjectStore("poles", { keyPath: "id" }).createIndex("chantierId", "chantierId");
+        const ph = db.createObjectStore("photos", { keyPath: "id" }); // octets des photos : { id, buf, type }
+        ph.createIndex("poleId", "poleId"); ph.createIndex("chantierId", "chantierId");
+        db.createObjectStore("outbox", { keyPath: "id" }); // fichiers en attente d'envoi vers Drive
+      }
+      if (old < 2) {
+        const pm = db.createObjectStore("pmeta", { keyPath: "id" }); // description des photos (partagée) : à qui elle appartient, qui, quand, où, id Drive
+        pm.createIndex("poleId", "poleId"); pm.createIndex("chantierId", "chantierId"); pm.createIndex("reserveId", "reserveId");
+        db.createObjectStore("reserves", { keyPath: "id" }).createIndex("chantierId", "chantierId");
+        if (old >= 1) { // migration étape 1 → 2 : on sépare la description des octets
+          t.objectStore("photos").openCursor().onsuccess = (e) => {
+            const cur = e.target.result; if (!cur) return;
+            const { buf, ...meta } = cur.value; meta.updated = Date.parse(meta.date) || Date.now();
+            pm.put(meta); cur.update({ id: meta.id, buf, type: meta.type }); cur.continue();
+          };
+        }
+      }
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -111,23 +138,56 @@ const DB = (() => {
 /* ---------- État en mémoire ---------- */
 let chantiers = [];   // tous les chantiers
 let poles = [];       // tous les candélabres (légers : les photos sont à part)
+let pmetas = [];      // description de toutes les photos (sans les octets)
+let reserves = [];    // toutes les réserves
 const chantierById = (id) => chantiers.find((c) => c.id === id);
 const poleById = (id) => poles.find((p) => p.id === id);
 const polesOf = (cid) => poles.filter((p) => p.chantierId === cid);
+const reserveById = (id) => reserves.find((r) => r.id === id);
+const byDate = (a, b) => String(a.date).localeCompare(String(b.date));
 
-async function loadAll() { chantiers = await DB.all("chantiers"); poles = await DB.all("poles"); }
-async function saveChantier(c) { c.updated = Date.now(); await DB.put("chantiers", c); }
-async function savePole(p) { p.updated = Date.now(); await DB.put("poles", p); }
+/* Branchement de la base partagée (js/sync.js) : par défaut ne fait rien (mode 100 % local). */
+const hooks = { push() {}, remove() {}, removeMany() {} };
+
+/* La liste des photos d'une étape (photoIds) est toujours reconstruite depuis pmetas : c'est ce qui permet
+   à deux téléphones d'ajouter des photos à la même étape sans s'écraser. */
+function reconcilePole(p) {
+  const by = {};
+  for (const m of pmetas) if (m.poleId === p.id && m.stepId && !m.reserveId) (by[m.stepId] = by[m.stepId] || []).push(m);
+  for (const k of Object.keys(p.steps || {})) p.steps[k].photoIds = (by[k] || []).sort(byDate).map((m) => m.id);
+  for (const k of Object.keys(by)) if (!p.steps[k]) stepState(p, k).photoIds = by[k].sort(byDate).map((m) => m.id);
+}
+const metasOfReserve = (id, phase) => pmetas.filter((m) => m.reserveId === id && (!phase || m.phase === phase)).sort(byDate);
+const reconcileAll = () => poles.forEach(reconcilePole);
+
+async function loadAll() {
+  chantiers = await DB.all("chantiers"); poles = await DB.all("poles"); pmetas = await DB.all("pmeta"); reserves = await DB.all("reserves");
+  reconcileAll();
+}
+async function saveChantier(c) { c.updated = Date.now(); await DB.put("chantiers", c); hooks.push("chantiers", c); }
+async function savePole(p) { p.updated = Date.now(); await DB.put("poles", p); hooks.push("poles", p); }
+async function saveReserve(r) { r.updated = Date.now(); await DB.put("reserves", r); hooks.push("reserves", r); }
+async function savePhoto(meta, buf, type = "image/jpeg") { // octets + description
+  meta.updated = Date.now();
+  await DB.put("photos", { id: meta.id, buf, type }); await DB.put("pmeta", meta);
+  pmetas.push(meta); hooks.push("pmeta", meta);
+}
+async function savePmeta(m) { m.updated = Date.now(); await DB.put("pmeta", m); hooks.push("pmeta", m); }
+async function deletePhoto(m) {
+  await DB.del("photos", m.id); await DB.del("pmeta", m.id); await DB.del("outbox", m.chantierId + "|" + m.id);
+  pmetas = pmetas.filter((x) => x.id !== m.id); hooks.remove("pmeta", m.id);
+  const p = m.poleId && poleById(m.poleId); if (p) reconcilePole(p);
+}
 
 function newChantier() {
   return {
     id: uid(), nom: "", client: "", commune: "", poseur: "", debut: "", fin: "", prevu: 0,
     etapes: CONFIG.etapes.map((e) => ({ id: uid(), ...e })),
-    drive: { folderName: "", files: {} }, created: Date.now(), updated: Date.now(),
+    drive: { folderName: "", files: {} }, champs: [], created: Date.now(), updated: Date.now(),
   };
 }
 function newPole(chantierId, code) {
-  return { id: uid(), chantierId, code, agl: "", lat: "", lng: "", notes: "", steps: {}, created: Date.now(), updated: Date.now() };
+  return { id: uid(), chantierId, code, agl: "", modele: "", extra: {}, lat: "", lng: "", notes: "", steps: {}, created: Date.now(), updated: Date.now() };
 }
 function nextCode(cid, prefix = CONFIG.codePrefix) {
   let max = 0, width = 3;
@@ -220,3 +280,7 @@ function extractAgl(text) {
   const m = String(text || "").match(CONFIG.aglPattern);
   return m ? m[0].toUpperCase() : "";
 }
+
+/* Champs d'identification d'un candélabre : le modèle + les champs issus de l'import CSV (propres à chaque chantier) */
+const fieldDefs = (c) => [{ key: "modele", label: "Modèle" }, ...((c && c.champs) || [])];
+const fieldVal = (p, key) => (key === "modele" ? p.modele : (p.extra || {})[key]) || "";

@@ -1,65 +1,97 @@
-# Suivi chantier – photos par étape de pose, carte des candélabres, QR AGL
+# Suivi chantier – photos par étape, carte, QR AGL, réserves, base partagée
 
-Application web (PWA) pour les poseurs : chaque chantier contient des candélabres, chaque candélabre suit des
-étapes de pose (implantation, terrassement, massif, mât, équipement, QR code, mise en service, réception) avec
-photo, date, auteur et position GPS. Fonctionne sans connexion ; les photos partent sur Google Drive dès que le réseau revient.
+Application web (PWA) pour les poseurs et les contrôleurs. Chaque chantier contient des candélabres ; chaque candélabre suit
+5 étapes de pose (**Implantation → Massif → Candélabre → QR Code → Réception**) avec photo, date, auteur et GPS.
+Les **réserves** (points non conformes) se rattachent à un candélabre **ou** à un « autre point » libre (ex. dépose d'un ancien matériel).
+Tout est **partagé en direct** entre les téléphones (Firebase) ; les photos partent sur **Google Drive**. Fonctionne **sans réseau**.
 
 ## Utilisation sur le terrain
 
-1. **Accueil → ＋ Nouveau chantier** : nom, client, commune, poseur, dates, nombre de candélabres prévus.
-2. **Candélabres** : « Créer en série » (ex. 35 candélabres PC-001…PC-035) ou, sur place, **Carte → ＋ Candélabre ici** (position GPS prise sur le terrain).
-3. **Fiche d'un candélabre** : pour chaque étape, 📷 *Prendre une photo*. Une étape est « Réalisée » dès qu'elle a une photo.
-4. **QR code** : l'étape « QR Code » lit la photo et remplit le **n° AGL** automatiquement (modifiable à la main). Un avertissement s'affiche si le numéro est déjà attribué à un autre candélabre.
-5. **Carte** : un point par candélabre, gris (à faire), orange (en cours), vert (terminé). Touche un point pour ouvrir sa fiche.
-6. **Chantier → ⚙️ → Exports** : CSV (avec n° AGL, dates et nombre de photos par étape) et **dossier photo PDF** (une page par candélabre).
+1. **Accueil** : tableau de bord (candélabres suivis, terminés / en cours / à faire, réserves à lever) puis la liste des chantiers. **＋ Nouveau chantier**.
+2. **Candélabres** : « Créer en série » (ex. PC-001…PC-035) ou, sur place, **Carte → ＋ Candélabre ici** (position GPS prise sur le terrain).
+3. **Fiche d'un candélabre** : pour chaque étape, 📷 *Prendre une photo*. L'étape « Réception » est facultative (case « Marquer comme réalisé »).
+4. **QR Code** : la photo de l'étape QR est lue automatiquement ; le **n° AGL** s'inscrit dans le champ de cette étape (modifiable à la main). Alerte si le numéro existe déjà.
+5. **Carte** : un point par candélabre (gris à faire, orange en cours, vert terminé, **contour rouge = réserve ouverte**), losanges ⚠ pour les réserves « autre point ».
+   Bouton **🛰️ Satellite IGN** : photographies aériennes de l'IGN, zoom jusqu'au niveau 21 (au-delà de 19 l'image est agrandie).
+6. **Réserves** (onglet du chantier, ou depuis une fiche candélabre, ou « ⚠️ Réserve ici » sur la carte) :
+   description, gravité (mineure / majeure / bloquante), poseur à qui elle revient, photos du **constat**, GPS pour un autre point.
+   Cycle : **Ouverte → Traitée** (le poseur ajoute ses photos de **correction**) **→ Validée** (le contrôleur clôture) ; on peut **rouvrir**. L'historique est conservé.
+7. **Import CSV** (Chantier → ⚙️ → « Importer une liste de candélabres ») : choisis le fichier (export Excel en CSV ; séparateur `;` `,` ou tabulation et encodage détectés).
+   L'appli repère les colonnes **identifiant, latitude, longitude, modèle, n° AGL** d'après leur titre (tu peux corriger dans la fenêtre), les **autres colonnes deviennent des champs supplémentaires**
+   (adresse, puissance, zone, lot…). Ils s'affichent sur la fiche (modifiables), servent à **rechercher et filtrer** la liste, et sont dans le CSV et le JSON.
+   Coordonnées en degrés décimaux WGS84 (virgule ou point). Un identifiant déjà présent est mis à jour (ou ignoré, au choix) ; un bouton « Télécharger un modèle » donne un exemple. Les champs se renomment / suppriment / s'ajoutent dans *Chantier → Champs supplémentaires*.
+8. **Chantier → ⚙️ → Exports** : CSV (avec n° AGL), CSV des réserves, dossier photo PDF (candélabres puis réserves), **Export JSON complet** (candélabres, AGL, étapes, positions, liens Drive des photos, réserves + historique), structure seule.
 
 ## Mettre en ligne (GitHub Pages)
 
-1. https://github.com/new → nom : `suivi-chantier`, **Public**, ne coche rien → *Create repository*.
+1. https://github.com/new → nom `suivi-chantier`, **Public** → *Create repository*.
 2. **uploading an existing file** → glisse **le contenu** du dossier (pas le ZIP) → *Commit changes*.
 3. **Settings → Pages** → *Deploy from a branch* → `main` / `/ (root)` → *Save*.
-4. Après ~1 minute : `https://TON-PSEUDO.github.io/suivi-chantier/`.
+4. Après ~1 minute : `https://TON-PSEUDO.github.io/suivi-chantier/`. Sur téléphone : *Ajouter à l'écran d'accueil* (une première fois **avec du réseau**).
 
-Sur téléphone : ouvre l'adresse puis *Ajouter à l'écran d'accueil* (Safari : Partager → Sur l'écran d'accueil). À faire une première fois **avec du réseau**.
+## Base partagée (Firebase) – à faire une fois
 
-## Google Drive
+Gratuit (offre « Spark ») largement suffisant. Fais-le avec le **compte Google du service**.
 
-Arborescence créée automatiquement : `Suivi chantier – Photos / <commune - chantier> / <candélabre> / <candélabre> - 03 Massif - 1.jpg`
-(le CSV et le PDF sont dans le dossier du chantier ; un nouvel export **remplace** le précédent).
+1. https://console.firebase.google.com → **Ajouter un projet** → nom `suivi-chantier` → désactive Google Analytics → *Créer*.
+2. **Build → Firestore Database → Créer une base de données** → région **europe-west9 (Paris)** ou eur3 → *mode production* → *Activer*.
+3. **Build → Authentication → Commencer → Méthode de connexion → E-mail/Mot de passe → Activer**. Onglet **Users → Ajouter un utilisateur** :
+   l'adresse e-mail du service + un mot de passe (c'est ce couple que tout le monde utilise pour se connecter dans l'appli).
+   Dans *Authentication → Paramètres → Actions de l'utilisateur*, décoche « Autoriser la création (inscription) » si l'option est proposée.
+4. **Roue ⚙️ → Paramètres du projet → Général → Vos applications → icône Web `</>`** → nom `suivi-chantier` → *Enregistrer*.
+   Copie les valeurs de `firebaseConfig` dans `js/core.js`, bloc `firebase: { … }` (apiKey, authDomain, projectId, storageBucket, messagingSenderId, appId).
+   Ces valeurs ne sont pas secrètes : la sécurité vient des règles ci-dessous.
+5. **Firestore → Règles** → remplace tout par (en mettant TON adresse e-mail) puis **Publier** :
+   ```
+   rules_version = '2';
+   service cloud.firestore {
+     match /databases/{database}/documents {
+       match /{document=**} {
+         allow read, write: if request.auth != null
+           && request.auth.token.email in ['ADRESSE-DU-SERVICE@gmail.com'];
+       }
+     }
+   }
+   ```
+6. Recharge l'appli : un écran **Base partagée** demande l'e-mail et le mot de passe. Ensuite la pastille en haut indique **✅ Synchronisé / ⏳ Envoi / 📴 Hors ligne**.
 
-Pour l'activer, colle ton **ID client OAuth** dans `js/core.js` : `googleClientId: "xxxx.apps.googleusercontent.com",`.
-Le **même ID** que l'appli Réception convient (même adresse `https://TON-PSEUDO.github.io` déjà autorisée dans Google Cloud) ;
-tout le monde se connecte avec le compte Google du service (ajouté comme « utilisateur de test »).
+Les données déjà saisies sur un téléphone avant l'activation sont **envoyées automatiquement** à la première connexion (Profil → « Renvoyer toutes les données de ce téléphone » pour forcer).
 
-- Chaque photo prise est mise en **file d'attente** puis envoyée toute seule dès que possible (bandeau orange « N fichiers en attente »).
-- Si Google demande une confirmation, touche **« ☁️ Envoyer maintenant »** (une fois).
-- L'envoi ne se fait que **quand l'appli est ouverte** (limite des navigateurs, surtout sur iPhone).
-- **Réglages du chantier → « Envoyer toutes les photos maintenant »** rattrape les photos prises avant l'activation de Drive.
+**Comment ça marche** : chaque téléphone garde une copie locale (rapide, utilisable sans réseau). Les modifications partent vers Firebase dès que le réseau est là
+et les modifications des collègues arrivent en direct. Si deux personnes modifient la même chose en même temps, **la plus récente gagne** (les photos et les actions d'historique ne s'écrasent pas).
+L'écran n'est pas rafraîchi pendant que tu écris dans un champ.
+
+## Google Drive (photos et exports)
+
+Arborescence : `Suivi chantier – Photos / <commune - chantier> / <candélabre> / <candélabre> - 02 Massif - 1.jpg` et, pour les réserves, `… / Réserves / R-001 / R-001 (PC-002) - constat - 1.jpg`.
+Active-le en collant ton **ID client OAuth** dans `js/core.js` (`googleClientId`), comme pour l'appli Réception (même adresse `https://TON-PSEUDO.github.io`).
+
+- Les photos prises hors connexion sont mises en file d'attente et envoyées **quand l'appli est ouverte** et le réseau revenu (limite des navigateurs, surtout iPhone).
+- Une photo prise par un collègue s'affiche chez toi en étant téléchargée depuis le Drive du service (même compte Google). Si Google demande une confirmation : touche la vignette (« ☁️ Toucher pour charger »).
 - Supprimer une photo dans l'appli ne la supprime pas sur Drive.
 
-## Ce qu'il faut savoir (étape 1)
+## À savoir
 
-- **Les données restent sur le téléphone** qui les a saisies (base IndexedDB). Deux téléphones ne se voient pas : c'est Drive qui centralise les photos et exports.
-  Pour copier un chantier (liste de candélabres, positions, étapes) sur un autre téléphone : *Chantier → Structure (JSON)*, puis *Importer une structure* sur l'accueil de l'autre téléphone (sans les photos).
-- Ne vide pas les données du site tant que le bandeau affiche des fichiers en attente.
-- Hors connexion, la carte affiche les zones déjà consultées (fonds gardés au fil de l'eau, max. 1500 tuiles) ; les points restent visibles.
-- Pas encore : réserves liées aux candélabres, droits par poseur, notifications, base partagée en direct (étapes suivantes).
+- Ne vide pas les données du site tant que le bandeau orange affiche des fichiers en attente d'envoi.
+- Supprimer un chantier le supprime **chez tout le monde**. Supprimer un candélabre garde ses réserves comme « autre point ».
+- Tout le monde voit et modifie tout (pas encore de droits par poseur ni de notifications : étapes suivantes).
+- Hors connexion, la carte affiche les zones déjà consultées (max. 1500 tuiles gardées) ; les points restent visibles.
+- Les étapes se modifient dans l'appli (*Chantier → Étapes de pose* : renommer, réordonner, photo obligatoire ou non, ajouter, supprimer).
 
 ## Modifier l'application
 
 | Je veux changer… | Où |
 |---|---|
-| Étapes proposées par défaut, préfixe `PC-`, forme du n° AGL (`aglPattern`) | `js/core.js` → `CONFIG` |
+| Étapes par défaut, préfixe `PC-`, forme du n° AGL, gravités des réserves | `js/core.js` → `CONFIG` |
+| Configuration Firebase, ID client Google | `js/core.js` → `CONFIG` |
 | Taille / qualité des photos | `js/core.js` → `photoMaxPx`, `photoQualite` |
-| Couleurs, tailles | `css/style.css` (variables `:root`) |
-| Écrans | `js/ui.js` |
-| CSV, dossier PDF | `js/exports.js` |
+| Couleurs (bleu nuit / orange Fonroche) | `css/style.css` (variables `:root`) |
+| Écrans | `js/ui.js`, réserves : `js/reserves.js` |
+| Synchronisation | `js/sync.js` |
+| CSV, PDF, JSON | `js/exports.js` |
 | Envoi Drive | `js/drive.js` |
-| Logo | remplacer `img/logo.png` (et régénérer `js/logo-data.js` pour le PDF) |
 
-Les étapes d'un chantier se modifient aussi directement dans l'appli (*Chantier → Étapes de pose* : renommer, réordonner, photo obligatoire ou non, ajouter, supprimer).
-Après une modification du code, change `VERSION` dans `sw.js` (`'v1'` → `'v2'`) pour que les téléphones rechargent la nouvelle version.
+Après une modification du code, change `VERSION` dans `sw.js` (`'v2'` → `'v3'`) pour que les téléphones rechargent la nouvelle version.
 
 ## Bibliothèques (copiées en local, aucun CDN)
-[Leaflet](https://leafletjs.com) (BSD-2), [jsPDF](https://github.com/parallax/jsPDF) (MIT), [jsQR](https://github.com/cozmo/jsQR) (Apache-2.0).
-Fonds de carte : © OpenStreetMap, imagerie © Esri.
+Leaflet (BSD-2), jsPDF (MIT), jsQR (Apache-2.0), Firebase JS SDK 10.14 (Apache-2.0). Fonds de carte : © OpenStreetMap ; photographies aériennes © IGN (Géoplateforme).

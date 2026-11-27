@@ -2,11 +2,12 @@
    Interface : accueil, chantier (carte / liste / infos), fiche candélabre, réglages.
    Navigation par adresse (#/ , #/c/<id>/map|list|infos , #/p/<id> , #/me) : le bouton « retour » du téléphone fonctionne.
    ========================================================================== */
-let map = null, objectUrls = [], lastTab = {}, listFilter = "all", listQuery = "";
+let map = null, objectUrls = [], lastTab = {}, listFilter = "all", listQuery = "", listField = "", listValue = "", mapRefresh = null, holdRender = false, renderTimer = null;
 const hasPos = (p) => p.lat !== "" && p.lng !== "" && !isNaN(+p.lat) && !isNaN(+p.lng);
 
 function cleanup() {
   if (map) { map.remove(); map = null; }
+  mapRefresh = null; holdRender = false;
   objectUrls.forEach((u) => URL.revokeObjectURL(u)); objectUrls = [];
   const v = $("#viewer"); if (v) v.remove();
 }
@@ -24,15 +25,63 @@ async function route() {
   try {
     if (parts[0] === "c" && chantierById(parts[1])) return viewChantier(chantierById(parts[1]), parts[2] || "map");
     if (parts[0] === "p" && poleById(parts[1])) return await viewPole(poleById(parts[1]));
+    if (parts[0] === "r" && reserveById(parts[1])) return viewReserve(reserveById(parts[1]));
+    if (parts[0] === "rn" && chantierById(parts[1])) return await viewReserveNew(chantierById(parts[1]), parts[2] || "");
     if (parts[0] === "me") return viewMe();
     return viewHome();
   } catch (e) { console.error(e); app.append(el("div", { class: "card" }, "Erreur d’affichage : " + e.message)); }
 }
 window.addEventListener("hashchange", route);
 
+/* ---- Utilitaires partagés ---- */
+function askAuteur() {
+  let a = getAuteur();
+  if (!a) { a = (prompt("Ton nom (il sera inscrit sur chaque photo et chaque action) :") || "").trim(); if (a) setAuteur(a); }
+  return a;
+}
+function photoThumb(m, caption, onDelete) { // vignette : photo locale, sinon téléchargée depuis Drive (prise sur un autre téléphone)
+  const img = el("img", { alt: "" });
+  const box = el("div", { class: "photo" }, img, m.lat !== "" && m.lat != null ? el("span", { class: "gps" }, "📍") : null,
+    onDelete ? el("button", { class: "x", type: "button", "aria-label": "Supprimer la photo", onclick: (ev) => { ev.stopPropagation(); onDelete(); } }, "✕") : null);
+  let url = null;
+  const fill = async (interactive) => {
+    try {
+      const b = await getPhotoBlob(m, interactive);
+      if (b) { url = URL.createObjectURL(b); objectUrls.push(url); img.src = url; box.classList.remove("remote"); return; }
+    } catch (e) { /* pas de réseau ou autorisation Google à confirmer */ }
+    box.classList.add("remote"); box.dataset.msg = m.driveId ? "☁️ Toucher pour charger" : "⏳ Envoi en cours";
+  };
+  box.addEventListener("click", async () => { if (!url && m.driveId) await fill(true); if (url) openViewer(url, caption); });
+  fill(false);
+  return box;
+}
+/* Changement reçu d'un autre téléphone : on rafraîchit l'écran dès que la personne n'est pas en train de saisir */
+function onRemoteChange() {
+  if (renderTimer) return;
+  renderTimer = setTimeout(function tick() {
+    renderTimer = null;
+    if (holdRender) return;
+    const a = document.activeElement;
+    if ((a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || $("#viewer") || !$("#busy").hidden) { renderTimer = setTimeout(tick, 1500); return; }
+    if (mapRefresh) mapRefresh(); else rerender();
+  }, 500);
+}
+
 const bar = (pct) => el("div", { class: "bar" + (pct === 100 ? " done" : "") }, el("i", { style: `width:${pct}%` }));
 
 /* =============================== ACCUEIL =============================== */
+const sectionTitle = (t) => el("div", { class: "section-title" }, t);
+/* Bloc de chiffres clés façon tableau de bord : [{n, label, cls}] */
+const kpiRow = (items) => el("div", { class: "kpis" }, ...items.map((k) => el("div", { class: "kpi " + (k.cls || "") }, el("div", { class: "kpi-n" }, String(k.n)), el("div", { class: "kpi-l" }, k.label))));
+function allStats(list) {
+  const t = { total: 0, done: 0, started: 0, todo: 0, res: 0 };
+  for (const c of list) {
+    const ps = polesOf(c.id), pr = ps.map((p) => progress(c, p));
+    t.total += ps.length; t.done += pr.filter((x) => x.status === 2).length; t.started += pr.filter((x) => x.status === 1).length; t.todo += pr.filter((x) => x.status === 0).length;
+    t.res += reservesOf(c.id).filter((r) => r.statut !== "validee").length;
+  }
+  return t;
+}
 function viewHome() {
   setHeader("Suivi chantier", "Mes chantiers", "");
   const app = $("#app");
@@ -40,6 +89,14 @@ function viewHome() {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
     try { const c = await importStructure(f); toast("Chantier importé ✔"); go(`#/c/${c.id}/list`); } catch (err) { console.error(err); toast("⚠️ Fichier non reconnu"); }
   } });
+  app.append(sectionTitle("Sélection des chantiers / Tableau de bord"));
+  if (chantiers.length) {
+    const t = allStats(chantiers);
+    app.append(el("div", { class: "card dash" }, el("div", { class: "dash-title" }, "Nombre de candélabres suivis"), el("div", { class: "big" }, String(t.total)),
+      el("div", { class: "dash-title" }, "Avancement de la pose"),
+      kpiRow([{ n: t.done, label: "Terminés", cls: "ok" }, { n: t.started, label: "En cours", cls: "mid" }, { n: t.todo, label: "À faire", cls: "grey" }]),
+      el("div", { class: "dash-title" }, "Réserves à lever"), el("div", { class: "big " + (t.res ? "bad" : "okc") }, String(t.res))));
+  }
   app.append(el("div", { class: "btns" },
     el("button", { class: "primary", type: "button", onclick: async () => {
       const c = newChantier(); await saveChantier(c); chantiers.push(c); go(`#/c/${c.id}/infos`);
@@ -51,35 +108,39 @@ function viewHome() {
     return;
   }
   for (const c of [...chantiers].sort((a, b) => b.updated - a.updated)) {
-    const s = chantierStats(c);
+    const s = chantierStats(c), nr = reservesOf(c.id).filter((r) => r.statut !== "validee").length;
     app.append(el("a", { class: "card ch-card", href: `#/c/${c.id}/map` },
       el("h3", {}, c.nom || "Chantier sans nom"),
       el("div", { class: "hint" }, [c.commune, c.client, c.poseur].filter(Boolean).join(" · ") || "—"),
       bar(s.pct),
-      el("div", { class: "ch-meta" }, el("span", {}, `${s.done}/${s.planned} candélabres terminés`), el("span", {}, `${s.started} en cours · ${s.pct} %`))));
+      el("div", { class: "ch-meta" }, el("span", {}, `${s.done}/${s.planned} candélabres terminés`), el("span", {}, `${s.started} en cours · ${s.pct} %`)),
+      nr ? el("div", { class: "ch-res" }, `⚠️ ${nr} réserve${nr > 1 ? "s" : ""} ouverte${nr > 1 ? "s" : ""}`) : null));
   }
 }
 
 /* =============================== CHANTIER =============================== */
 function viewChantier(c, tab) {
   lastTab[c.id] = tab === "infos" ? lastTab[c.id] || "map" : tab;
-  const s = chantierStats(c);
-  setHeader(c.nom || "Chantier sans nom", `${c.commune ? c.commune + " · " : ""}${s.done}/${s.planned} terminés · ${s.pct} %`, "#/");
+  const s = chantierStats(c), nOpen = openReserves(reservesOf(c.id)).length;
+  setHeader(c.nom || "Chantier sans nom", `${c.commune ? c.commune + " · " : ""}${s.done}/${s.planned} terminés · ${s.pct} %${nOpen ? " · " + nOpen + " réserve" + (nOpen > 1 ? "s" : "") : ""}`, "#/");
   const app = $("#app");
   app.append(el("nav", { class: "tabs" },
-    ...[["map", "🗺️ Carte"], ["list", "📋 Liste"], ["infos", "⚙️ Chantier"]].map(([k, l]) => el("a", { href: `#/c/${c.id}/${k}`, class: tab === k ? "on" : "" }, l))));
+    ...[["map", "🗺️ Carte"], ["list", "📋 Liste"], ["reserves", "⚠️ Réserves" + (nOpen ? ` (${nOpen})` : "")], ["infos", "⚙️ Chantier"]].map(([k, l]) => el("a", { href: `#/c/${c.id}/${k}`, class: tab === k ? "on" : "" }, l))));
+  if (tab === "reserves") return viewReserves(c);
   if (tab === "list") return viewList(c);
   if (tab === "infos") return viewInfos(c);
   return viewMap(c);
 }
 
 /* ---- Carte ---- */
+const resIcon = (r) => L.divIcon({ className: "", html: `<div class="rpin" style="background:${resColor[r.statut]}">⚠</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
 function viewMap(c) {
   const app = $("#app"), ps = polesOf(c.id), withPos = ps.filter(hasPos);
   const legend = el("div", { class: "legend" },
     el("span", {}, el("i", { class: "dot s0" }), "À faire"), el("span", {}, el("i", { class: "dot s1" }), "En cours"), el("span", {}, el("i", { class: "dot s2" }), "Terminé"),
-    el("span", {}, `${withPos.length}/${ps.length} positionnés`));
-  let sat = false, me = null, plan, img;
+    el("span", {}, el("i", { class: "dot", style: "background:#c0392b" }), "Réserve ouverte"),
+    el("span", { id: "posCount" }, `${withPos.length}/${ps.length} positionnés`));
+  let sat = false, me = null, plan, img, layer = null;
   const tools = el("div", { class: "maptools" },
     el("button", { class: "primary", type: "button", onclick: async () => {
       try {
@@ -88,35 +149,65 @@ function viewMap(c) {
         await savePole(p); poles.push(p); toast(`Candélabre ${p.code} créé à ta position (±${pos.acc} m)`); go(`#/p/${p.id}`);
       } catch (e) { toast("⚠️ " + e.message, 5000); }
     } }, "＋ Candélabre ici"),
+    el("button", { type: "button", onclick: () => go(`#/rn/${c.id}/-`) }, "⚠️ Réserve ici"),
     el("button", { type: "button", onclick: async () => {
       try {
         const pos = await withBusy(() => getPosFine(), "Recherche de la position…");
         if (me) me.remove(); me = L.circleMarker([pos.lat, pos.lng], { radius: 8, color: "#fff", weight: 3, fillColor: "#2563eb", fillOpacity: 1 }).addTo(map);
-        map.setView([pos.lat, pos.lng], Math.max(map.getZoom(), 18));
+        map.setView([pos.lat, pos.lng], Math.max(map.getZoom(), 19));
       } catch (e) { toast("⚠️ " + e.message, 5000); }
     } }, "📍 Ma position"),
     el("button", { type: "button", onclick: (e) => {
       sat = !sat; if (sat) { map.removeLayer(plan); img.addTo(map); } else { map.removeLayer(img); plan.addTo(map); }
-      e.target.textContent = sat ? "🗺️ Plan" : "🛰️ Satellite";
-    } }, "🛰️ Satellite"));
-  app.append(el("div", { class: "card" }, tools, el("div", { class: "mapwrap" }, el("div", { id: "map" })), legend,
-    ps.length - withPos.length ? el("p", { class: "hint" }, `${ps.length - withPos.length} candélabre(s) sans position : ouvre-les depuis la liste pour les positionner.`) : null));
+      e.target.textContent = sat ? "🗺️ Plan" : "🛰️ Satellite IGN";
+    } }, "🛰️ Satellite IGN"));
+  app.append(el("div", { class: "card" }, tools, el("div", { class: "mapwrap" }, el("div", { id: "map" })), legend, el("p", { class: "hint", id: "noPos" })));
 
-  map = L.map("map", { zoomControl: true, attributionControl: true }).setView([46.6, 2.4], 6);
-  plan = L.tileLayer(CONFIG.tilesPlan, { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
-  img = L.tileLayer(CONFIG.tilesSat, { maxZoom: 19, attribution: "Imagerie © Esri" });
-  const pts = [];
-  for (const p of withPos) {
-    const pr = progress(c, p), m = p.code.match(/(\d+)$/), short = m ? m[1].slice(-3) : p.code.slice(0, 3);
-    L.marker([+p.lat, +p.lng], { icon: L.divIcon({ className: "", html: `<div class="pin s${pr.status}">${short}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
-      .addTo(map).bindTooltip(`${p.code}${p.agl ? " · " + p.agl : ""} — ${pr.pct} %`).on("click", () => go(`#/p/${p.id}`));
-    pts.push([+p.lat, +p.lng]);
-  }
-  if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 18 });
+  const maxZ = CONFIG.mapMaxZoom || 21;
+  map = L.map("map", { zoomControl: true, attributionControl: true, maxZoom: maxZ }).setView([46.6, 2.4], 6);
+  plan = L.tileLayer(CONFIG.tilesPlan, { maxZoom: maxZ, maxNativeZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+  img = L.tileLayer(CONFIG.tilesSat, { maxZoom: maxZ, maxNativeZoom: CONFIG.satNativeZoom || 19, attribution: "Photos aériennes © IGN (Géoplateforme)" });
+  layer = L.layerGroup().addTo(map);
+  let fitted = false;
+  const draw = () => { // (re)dessine les points : appelé aussi quand un collègue modifie quelque chose
+    layer.clearLayers();
+    const ps2 = polesOf(c.id), wp = ps2.filter(hasPos), pts = [];
+    for (const p of wp) {
+      const pr = progress(c, p), m = p.code.match(/(\d+)$/), short = m ? m[1].slice(-3) : p.code.slice(0, 3), nres = openReserves(reservesOfPole(p.id)).length;
+      L.marker([+p.lat, +p.lng], { icon: L.divIcon({ className: "", html: `<div class="pin s${pr.status}${nres ? " hasres" : ""}">${short}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
+        .addTo(layer).bindTooltip(`${p.code}${p.agl ? " · " + p.agl : ""}${p.modele ? " · " + p.modele : ""} — ${pr.pct} %${nres ? " · ⚠️ " + nres + " réserve(s)" : ""}`).on("click", () => go(`#/p/${p.id}`));
+      pts.push([+p.lat, +p.lng]);
+    }
+    for (const r of reservesOf(c.id).filter((x) => x.kind === "autre" && x.statut !== "validee" && hasPos(x))) {
+      L.marker([+r.lat, +r.lng], { icon: resIcon(r) }).addTo(layer).bindTooltip(`${r.code} · ${r.titre} (${RES_STATUT[r.statut]})`).on("click", () => go(`#/r/${r.id}`));
+      pts.push([+r.lat, +r.lng]);
+    }
+    if (pts.length && !fitted) { map.fitBounds(pts, { padding: [40, 40], maxZoom: 19 }); fitted = true; }
+    const pc = $("#posCount"); if (pc) pc.textContent = `${wp.length}/${ps2.length} positionnés`;
+    const np = $("#noPos"); if (np) np.textContent = ps2.length - wp.length ? `${ps2.length - wp.length} candélabre(s) sans position : ouvre-les depuis la liste pour les positionner.` : "";
+  };
+  draw(); mapRefresh = draw;
   setTimeout(() => map && map.invalidateSize(), 80);
 }
 
 /* ---- Liste ---- */
+function fieldFilter(c, redraw) { // « Filtrer par : [champ] [valeur] » d'après les champs du chantier (modèle + colonnes importées)
+  const defs = fieldDefs(c).filter((f) => polesOf(c.id).some((p) => fieldVal(p, f.key)));
+  if (!defs.length) return null;
+  if (!defs.some((f) => f.key === listField)) { listField = ""; listValue = ""; }
+  const fs = el("select", {}, el("option", { value: "" }, "Filtrer par… (aucun)"), ...defs.map((f) => el("option", { value: f.key }, f.label)));
+  const vs = el("select", {});
+  const fillValues = () => {
+    vs.replaceChildren(); vs.hidden = !listField; if (!listField) return;
+    const vals = [...new Set(polesOf(c.id).map((p) => fieldVal(p, listField)).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr", { numeric: true }));
+    for (const v of vals) vs.append(el("option", { value: v }, `${v} (${polesOf(c.id).filter((p) => fieldVal(p, listField) === v).length})`));
+    if (!vals.includes(listValue)) listValue = vals[0] || ""; vs.value = listValue;
+  };
+  fs.value = listField; fillValues();
+  fs.onchange = () => { listField = fs.value; listValue = ""; fillValues(); redraw(); };
+  vs.onchange = () => { listValue = vs.value; redraw(); };
+  return el("div", { class: "row", style: "margin:8px 0" }, fs, vs);
+}
 function viewList(c) {
   const app = $("#app"), holder = el("div");
   const draw = () => {
@@ -124,12 +215,14 @@ function viewList(c) {
     const q = listQuery.trim().toLowerCase();
     const rows = polesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))
       .map((p) => ({ p, pr: progress(c, p) }))
-      .filter(({ p, pr }) => (listFilter === "all" || pr.status === +listFilter) && (!q || (p.code + " " + p.agl).toLowerCase().includes(q)));
+      .filter(({ p, pr }) => (listFilter === "all" || pr.status === +listFilter) && (!listField || fieldVal(p, listField) === listValue)
+        && (!q || (p.code + " " + p.agl + " " + fieldDefs(c).map((f) => fieldVal(p, f.key)).join(" ")).toLowerCase().includes(q)));
     if (!rows.length) holder.append(el("p", { class: "empty" }, "Aucun candélabre."));
     for (const { p, pr } of rows) {
       holder.append(el("a", { class: "pole-row", href: `#/p/${p.id}` }, el("i", { class: `dot s${pr.status}` }),
         el("div", {}, el("div", { class: "code" }, p.code, p.agl ? el("span", { class: "agl" }, "  " + p.agl) : null),
-          el("div", { class: "meta" }, `${pr.D}/${pr.T} étapes${hasPos(p) ? "" : " · sans position"}`)),
+          p.modele ? el("div", { class: "meta" }, p.modele) : null,
+          el("div", { class: "meta" }, `${pr.D}/${pr.T} étapes${hasPos(p) ? "" : " · sans position"}`, openReserves(reservesOfPole(p.id)).length ? el("span", { class: "resflag" }, ` ⚠️ ${openReserves(reservesOfPole(p.id)).length} réserve(s)`) : null)),
         el("div", { class: "pct" }, pr.pct + " %")));
     }
   };
@@ -140,7 +233,8 @@ function viewList(c) {
   app.append(el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: async () => {
     const p = newPole(c.id, nextCode(c.id)); await savePole(p); poles.push(p); go(`#/p/${p.id}`);
   } }, "＋ Ajouter un candélabre")),
-    el("input", { type: "search", placeholder: "Rechercher un code ou un n° AGL…", value: listQuery, oninput: (e) => { listQuery = e.target.value; draw(); } }),
+    fieldFilter(c, draw),
+    el("input", { type: "search", placeholder: "Rechercher (code, AGL, modèle, autres champs)…", value: listQuery, oninput: (e) => { listQuery = e.target.value; draw(); } }),
     chips, holder);
   draw();
 }
@@ -159,6 +253,12 @@ function viewInfos(c) {
       field("Poseur / entreprise titulaire", "poseur"), field("Début prévisionnel", "debut", "date"), field("Fin prévisionnelle", "fin", "date"),
       field("Nombre de candélabres à installer", "prevu", "number", { min: 0, inputmode: "numeric" }))));
 
+  /* Import CSV */
+  const csvIn = el("input", { type: "file", accept: ".csv,.txt,text/csv", hidden: true, onchange: (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) openImport(c, f); } });
+  app.append(el("div", { class: "card" }, el("h2", {}, "Importer une liste de candélabres (CSV)"),
+    el("p", { class: "hint" }, "Depuis Excel : Enregistrer sous → CSV. Les colonnes identifiant, latitude, longitude, modèle et n° AGL sont repérées automatiquement ; toutes les autres deviennent des champs supplémentaires (adresse, puissance, lot, zone…) que tu pourras afficher et filtrer."),
+    el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: () => csvIn.click() }, "📥 Choisir un fichier CSV"), el("button", { type: "button", onclick: downloadCsvTemplate }, "Télécharger un modèle"), csvIn)));
+
   /* Création en série */
   const pre = el("input", { type: "text", value: CONFIG.codePrefix }), cnt = el("input", { type: "number", min: 1, max: 500, value: 10, inputmode: "numeric" });
   app.append(el("div", { class: "card" }, el("h2", {}, "Créer des candélabres en série"),
@@ -169,6 +269,27 @@ function viewInfos(c) {
       for (let i = 0; i < n; i++) { const p = newPole(c.id, nextCode(c.id, prefix)); await savePole(p); poles.push(p); }
       toast(`${n} candélabre(s) créé(s)`); go(`#/c/${c.id}/list`);
     } }, "Créer"))));
+
+  /* Champs supplémentaires */
+  const champsBox = el("div");
+  const drawChamps = () => {
+    champsBox.replaceChildren();
+    if (!(c.champs || []).length) champsBox.append(el("p", { class: "hint" }, "Aucun champ supplémentaire. Ils sont créés par l’import CSV, ou ajoute-les ici."));
+    (c.champs || []).forEach((f, i) => champsBox.append(el("div", { class: "row", style: "margin-bottom:6px" },
+      el("input", { value: f.label, onchange: async (e) => { f.label = e.target.value.trim() || f.label; await saveChantier(c); } }),
+      el("button", { type: "button", class: "small danger", "aria-label": "Supprimer le champ", onclick: async () => {
+        if (!confirm(`Supprimer le champ « ${f.label} » ? Ses valeurs restent enregistrées mais ne sont plus affichées.`)) return;
+        c.champs.splice(i, 1); await saveChantier(c); drawChamps();
+      } }, "🗑️"))));
+  };
+  drawChamps();
+  app.append(el("div", { class: "card" }, el("h2", {}, "Champs supplémentaires des candélabres"),
+    el("p", { class: "hint" }, "Le « Modèle » est toujours présent. Ces champs apparaissent sur chaque fiche, dans la recherche, le filtre de la liste et les exports."), champsBox,
+    el("div", { class: "btns" }, el("button", { type: "button", onclick: async () => {
+      const l = (prompt("Nom du nouveau champ (ex. Zone, Lot, Adresse) :") || "").trim(); if (!l) return;
+      c.champs = c.champs || []; let key = slugKey(l), k0 = key, n = 2; while (c.champs.some((x) => x.key === key) || key === "modele") key = k0 + "_" + n++;
+      c.champs.push({ key, label: l }); await saveChantier(c); drawChamps();
+    } }, "＋ Ajouter un champ"))));
 
   /* Étapes */
   const stepsBox = el("div");
@@ -202,8 +323,10 @@ function viewInfos(c) {
     el("div", { class: "btns" },
       el("button", { class: "primary", type: "button", onclick: () => exportCsv(c) }, "📊 Export CSV (avec n° AGL)"),
       el("button", { class: "primary", type: "button", onclick: () => exportPdf(c) }, "🧾 Dossier photo PDF"),
-      el("button", { type: "button", onclick: () => exportStructure(c) }, "📤 Structure (JSON)")),
-    el("p", { class: "hint" }, "Le CSV s’ouvre dans Excel (séparateur « ; »). Le dossier PDF contient une page par candélabre avec ses photos. La structure (JSON, sans photos) permet de recopier ce chantier sur un autre téléphone via « Importer une structure » sur l’accueil.")));
+      el("button", { class: "primary", type: "button", onclick: () => exportReservesCsv(c) }, "⚠️ Export CSV des réserves"),
+      el("button", { class: "primary", type: "button", onclick: () => exportJson(c) }, "{ } Export JSON (toutes les données)"),
+      el("button", { type: "button", onclick: () => exportStructure(c) }, "📤 Structure seule (JSON, pour recopier)")),
+    el("p", { class: "hint" }, "Le CSV s’ouvre dans Excel (séparateur « ; »). Le dossier PDF contient une page par candélabre (avec ses photos) puis une page par réserve. L’export JSON contient tout : candélabres, n° AGL, étapes, positions, liens des photos sur Drive et réserves avec leur historique. « Structure seule » permet de recopier ce chantier vers un autre chantier via « Importer une structure » sur l’accueil.")));
 
   /* Drive */
   app.append(el("div", { class: "card" }, el("h2", {}, "☁️ Google Drive"),
@@ -221,13 +344,17 @@ function viewInfos(c) {
 
   /* Danger */
   app.append(el("div", { class: "card" }, el("button", { class: "danger", type: "button", onclick: async () => {
-    if (!confirm(`Supprimer définitivement le chantier « ${c.nom || "sans nom"} », ses candélabres et leurs photos (sur cet appareil) ?\nLes fichiers déjà envoyés sur Drive ne sont pas supprimés.`)) return;
+    if (!confirm(`Supprimer définitivement le chantier « ${c.nom || "sans nom"} », ses candélabres, réserves et photos${Sync.user ? " pour TOUS les utilisateurs de la base partagée" : " (sur cet appareil)"} ?\nLes fichiers déjà envoyés sur Drive ne sont pas supprimés.`)) return;
     await withBusy(async () => {
-      await DB.delBy("photos", "chantierId", c.id);
-      for (const p of polesOf(c.id)) await DB.del("poles", p.id);
+      const del = [["chantiers", c.id]];
+      for (const m of pmetas.filter((x) => x.chantierId === c.id)) { await DB.del("photos", m.id); await DB.del("pmeta", m.id); del.push(["pmeta", m.id]); }
+      for (const p of polesOf(c.id)) { await DB.del("poles", p.id); del.push(["poles", p.id]); }
+      for (const r of reservesOf(c.id)) { await DB.del("reserves", r.id); del.push(["reserves", r.id]); }
       for (const o of await DB.all("outbox")) if (o.chantierId === c.id) await DB.del("outbox", o.id);
       await DB.del("chantiers", c.id);
+      pmetas = pmetas.filter((x) => x.chantierId !== c.id); reserves = reserves.filter((x) => x.chantierId !== c.id);
       poles = poles.filter((p) => p.chantierId !== c.id); chantiers = chantiers.filter((x) => x.id !== c.id);
+      hooks.removeMany(del);
     }, "Suppression…");
     refreshOutbox(); toast("Chantier supprimé"); go("#/");
   } }, "🗑️ Supprimer ce chantier")));
@@ -247,8 +374,7 @@ async function handleQr(p, c, blob) {
 
 async function addPhotos(p, c, step, files) {
   if (!files.length) return;
-  let auteur = getAuteur();
-  if (!auteur) { auteur = (prompt("Ton nom (il sera inscrit sur chaque photo) :") || "").trim(); if (auteur) setAuteur(auteur); }
+  const auteur = askAuteur();
   await withBusy(async (set) => {
     let i = 0;
     for (const f of files) {
@@ -256,10 +382,11 @@ async function addPhotos(p, c, step, files) {
       const posP = getPosQuick();
       let comp; try { comp = await compressPhoto(f); } catch { toast("Image illisible : " + f.name); continue; }
       const pos = await posP;
-      const ph = { id: uid(), poleId: p.id, chantierId: c.id, stepId: step.id, buf: await comp.blob.arrayBuffer(), type: "image/jpeg",
-        date: nowIso(), auteur, lat: pos ? pos.lat : "", lng: pos ? pos.lng : "", acc: pos ? pos.acc : "" };
-      await DB.put("photos", ph);
-      const s = stepState(p, step.id); s.photoIds.push(ph.id); s.date = ph.date; s.auteur = auteur;
+      const ph = { id: uid(), poleId: p.id, chantierId: c.id, stepId: step.id, date: nowIso(), auteur, driveId: "",
+        lat: pos ? pos.lat : "", lng: pos ? pos.lng : "", acc: pos ? pos.acc : "" };
+      await savePhoto(ph, await comp.blob.arrayBuffer());
+      reconcilePole(p);
+      const s = stepState(p, step.id); s.date = ph.date; s.auteur = auteur;
       if (!hasPos(p) && pos) { p.lat = pos.lat; p.lng = pos.lng; toast("📍 Position du candélabre prise sur la photo", 3000); }
       await savePole(p);
       await enqueuePhoto(c, p, ph);
@@ -274,9 +401,7 @@ async function viewPole(p) {
   const c = chantierById(p.chantierId), app = $("#app");
   const pr = progress(c, p);
   setHeader(p.code, `${c.nom || "Chantier"}${c.commune ? " · " + c.commune : ""}`, `#/c/${c.id}/${lastTab[c.id] || "list"}`);
-  const photos = await DB.by("photos", "poleId", p.id);
-  const byId = new Map(photos.map((x) => [x.id, x]));
-  const urlOf = (ph) => { const u = URL.createObjectURL(new Blob([ph.buf], { type: ph.type })); objectUrls.push(u); return u; };
+  const byId = new Map(pmetas.filter((m) => m.poleId === p.id && m.stepId).map((m) => [m.id, m]));
 
   /* Identité + position */
   const lat = el("input", { value: p.lat, inputmode: "decimal", placeholder: "Latitude" }), lng = el("input", { value: p.lng, inputmode: "decimal", placeholder: "Longitude" });
@@ -292,11 +417,6 @@ async function viewPole(p) {
         const v = e.target.value.trim() || p.code; const dup = polesOf(c.id).find((x) => x.id !== p.id && x.code === v);
         if (dup) toast(`⚠️ Le code ${v} existe déjà`); p.code = v; e.target.value = v; await savePole(p); $("#title").textContent = v;
       } })),
-      el("label", {}, "N° AGL (lu sur le QR code)", el("input", { class: "agl", value: p.agl, placeholder: "AGL…", autocapitalize: "characters", onchange: async (e) => {
-        p.agl = e.target.value.trim().toUpperCase(); e.target.value = p.agl;
-        const dup = p.agl && polesOf(c.id).find((x) => x.id !== p.id && x.agl === p.agl); if (dup) toast(`⚠️ N° déjà attribué à ${dup.code}`);
-        await savePole(p);
-      } })),
       el("div", { class: "full" }, el("label", {}, "Position GPS"),
         el("div", { class: "row", style: "margin-top:4px" }, lat, lng),
         el("div", { class: "btns" }, el("button", { type: "button", onclick: async () => {
@@ -307,23 +427,42 @@ async function viewPole(p) {
         } }, "📍 Position actuelle"),
           hasPos(p) ? el("a", { href: `https://www.google.com/maps?q=${p.lat},${p.lng}`, target: "_blank", rel: "noopener" }, el("button", { type: "button" }, "🧭 Ouvrir dans Maps")) : null)))));
 
+  /* Caractéristiques : modèle + champs issus de l'import */
+  const defs = fieldDefs(c);
+  app.append(el("div", { class: "card" }, el("h2", {}, "Caractéristiques"), el("div", { class: "grid" },
+    ...defs.map((f) => el("label", {}, f.label, el("input", { value: fieldVal(p, f.key), placeholder: f.key === "modele" ? "ex. Fonroche Sirius 40W" : "", onchange: async (e) => {
+      const v = e.target.value.trim(); if (f.key === "modele") p.modele = v; else { p.extra = p.extra || {}; p.extra[f.key] = v; } await savePole(p);
+    } }))))));
+
+  /* Réserves liées à ce candélabre */
+  const rl = reservesOfPole(p.id).sort((a, b) => b.created - a.created);
+  app.append(el("div", { class: "card" }, el("h2", {}, `⚠️ Réserves (${rl.filter(isOpenRes).length} à lever / ${rl.length})`),
+    ...rl.map((r) => el("a", { class: `res-row r-${r.statut}`, href: `#/r/${r.id}` },
+      el("div", { class: "res-top" }, el("b", {}, r.code), graviteBadge(r.gravite), resBadge(r)), el("div", { class: "res-desc" }, r.description || "(sans description)"))),
+    el("div", { class: "btns" }, el("button", { type: "button", onclick: () => go(`#/rn/${c.id}/${p.id}`) }, "＋ Signaler une réserve sur ce candélabre"))));
+
   /* Étapes */
   const stepsBox = el("div", { class: "steps" });
   c.etapes.forEach((st, i) => {
     const s = stepState(p, st.id), done = stepDone(p, st);
-    const thumbs = el("div", { class: "photos" }, ...s.photoIds.map((id) => byId.get(id)).filter(Boolean).map((ph) => el("div", { class: "photo", onclick: () => openViewer(urlOf(ph), `${p.code} · ${st.label} · ${frDate(ph.date)}${ph.auteur ? " · " + ph.auteur : ""}${ph.lat !== "" ? " · " + ph.lat + ", " + ph.lng : ""}`) },
-      el("img", { src: urlOf(ph), alt: st.label }), ph.lat !== "" ? el("span", { class: "gps" }, "📍") : null,
-      el("button", { class: "x", type: "button", "aria-label": "Supprimer la photo", onclick: async (ev) => {
-        ev.stopPropagation(); if (!confirm("Supprimer cette photo ?")) return;
-        await DB.del("photos", ph.id); await DB.del("outbox", c.id + "|" + ph.id);
-        s.photoIds = s.photoIds.filter((x) => x !== ph.id); await savePole(p); rerender();
-      } }, "✕"))));
+    const thumbs = el("div", { class: "photos" }, ...s.photoIds.map((id) => byId.get(id)).filter(Boolean).map((ph) =>
+      photoThumb(ph, `${p.code} · ${st.label} · ${frDate(ph.date)}${ph.auteur ? " · " + ph.auteur : ""}${ph.lat !== "" ? " · " + ph.lat + ", " + ph.lng : ""}`, async () => {
+        if (!confirm("Supprimer cette photo ?")) return;
+        await deletePhoto(ph); await savePole(p); rerender();
+      })));
+    const aglBox = st.kind === "qr" ? el("div", { class: "qr-box" },
+      el("label", {}, "N° AGL lu sur le QR code", el("input", { class: "agl", value: p.agl, placeholder: "AGL… (rempli automatiquement après la photo du QR)", autocapitalize: "characters", onchange: async (e) => {
+        p.agl = e.target.value.trim().toUpperCase(); e.target.value = p.agl;
+        const dup = p.agl && polesOf(c.id).find((x) => x.id !== p.id && x.agl === p.agl); if (dup) toast(`⚠️ N° déjà attribué à ${dup.code}`);
+        await savePole(p);
+      } })),
+      el("p", { class: "hint" }, "Prends le QR code en photo : le numéro est lu et inscrit ici. Tu peux aussi le corriger ou le saisir à la main.")) : null;
     const camera = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; addPhotos(p, c, st, f); } });
     const gallery = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; addPhotos(p, c, st, f); } });
     stepsBox.append(el("div", { class: "step" + (done ? " done" : "") },
       el("div", { class: "step-head" }, el("div", {}, el("b", {}, `${i + 1}. ${st.label}`), el("div", { class: "step-hint" }, (st.hint || "") + (st.photoRequired === false ? " (photo facultative)" : ""))),
         el("span", { class: `badge s${done ? 2 : 0}` }, done ? "✓ Réalisé" : "À faire")),
-      thumbs,
+      aglBox, thumbs,
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: () => camera.click() }, "📷 Prendre une photo"),
         el("button", { type: "button", class: "small", onclick: () => gallery.click() }, "🖼️ Galerie"), camera, gallery),
       st.photoRequired === false ? el("label", { class: "check" }, el("input", { type: "checkbox", checked: !!s.checked, onchange: async (e) => { s.checked = e.target.checked; if (s.checked && !s.date) { s.date = nowIso(); s.auteur = getAuteur(); } await savePole(p); rerender(); } }), "Marquer comme réalisé") : null,
@@ -336,10 +475,14 @@ async function viewPole(p) {
   app.append(el("div", { class: "card", style: "margin-top:14px" }, el("label", {}, "Notes sur ce candélabre",
     el("textarea", { value: p.notes || "", placeholder: "Remarques, particularités du site…", onchange: async (e) => { p.notes = e.target.value; await savePole(p); } })),
     el("div", { class: "btns" }, el("button", { class: "danger", type: "button", onclick: async () => {
-      if (!confirm(`Supprimer le candélabre ${p.code} et ses photos (sur cet appareil) ?`)) return;
-      await DB.delBy("photos", "poleId", p.id);
-      for (const o of await DB.all("outbox")) if (o.chantierId === c.id && photos.some((x) => x.id === o.photoId)) await DB.del("outbox", o.id);
-      await DB.del("poles", p.id); poles = poles.filter((x) => x.id !== p.id); refreshOutbox(); toast("Candélabre supprimé"); go(`#/c/${c.id}/${lastTab[c.id] || "list"}`);
+      const rs = reservesOfPole(p.id);
+      if (!confirm(`Supprimer le candélabre ${p.code} et ses photos${Sync.user ? " pour TOUS les utilisateurs" : ""} ?${rs.length ? `\nSes ${rs.length} réserve(s) seront conservées comme « autre point ».` : ""}`)) return;
+      await withBusy(async () => {
+        for (const r of rs) { r.kind = "autre"; r.titre = `Ex-${p.code}${r.titre ? " – " + r.titre : ""}`; if (!hasPos(r) && hasPos(p)) { r.lat = p.lat; r.lng = p.lng; } r.poleId = ""; addHisto(r, `Candélabre ${p.code} supprimé`); await saveReserve(r); }
+        for (const m of pmetas.filter((x) => x.poleId === p.id && !x.reserveId)) await deletePhoto(m);
+        await DB.del("poles", p.id); hooks.remove("poles", p.id); poles = poles.filter((x) => x.id !== p.id);
+      }, "Suppression…");
+      refreshOutbox(); toast("Candélabre supprimé"); go(`#/c/${c.id}/${lastTab[c.id] || "list"}`);
     } }, "🗑️ Supprimer ce candélabre"))));
 }
 
@@ -357,6 +500,11 @@ async function viewMe() {
   app.append(el("div", { class: "card" }, el("h2", {}, "☁️ Google Drive"),
     driveEnabled() ? el("label", { class: "check" }, el("input", { type: "checkbox", checked: driveWanted(), onchange: (e) => setDriveWanted(e.target.checked) }), "Envoyer automatiquement les photos et exports sur Drive")
       : el("p", { class: "hint" }, "Non activé : renseigne googleClientId dans js/core.js (voir README).")));
+  app.append(el("div", { class: "card" }, el("h2", {}, "🔄 Base partagée"),
+    !Sync.enabled ? el("p", { class: "hint" }, "Non activée : renseigne la configuration Firebase dans js/core.js (voir README, étape « Base partagée »). Les données restent sur ce téléphone.")
+      : Sync.user ? el("div", {}, el("p", {}, `Connecté : ${Sync.user.email || ""}`), el("p", { class: "hint" }, Sync.status().txt + ". Les chantiers, candélabres, réserves et photos sont partagés en direct entre tous les téléphones connectés."),
+        el("div", { class: "btns" }, el("button", { type: "button", onclick: () => Sync.resend() }, "⬆️ Renvoyer toutes les données de ce téléphone"), el("button", { type: "button", onclick: () => Sync.logout() }, "Se déconnecter")))
+      : el("div", {}, el("p", { class: "hint" }, "Non connecté : les données restent sur ce téléphone et seront envoyées à la connexion."), el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: () => Sync.showLogin() }, "Se connecter")))));
   const info = el("p", { class: "hint" }, "Calcul de l’espace utilisé…");
   app.append(el("div", { class: "card" }, el("h2", {}, "Stockage sur cet appareil"), info,
     el("p", { class: "hint" }, "Les chantiers et photos sont enregistrés sur ce téléphone. Ne vide pas les données du site tant que des fichiers sont en attente d’envoi vers Drive. Installe l’appli sur l’écran d’accueil pour un stockage plus durable.")));
@@ -370,6 +518,7 @@ async function viewMe() {
 (async function init() {
   try { await loadAll(); } catch (e) { console.error(e); toast("⚠️ Stockage local indisponible : les données ne seront pas conservées"); }
   setAuteur(getAuteur());
+  Sync.init();
   initOffline();
   await route();
   refreshOutbox();
