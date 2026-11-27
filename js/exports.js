@@ -8,12 +8,12 @@ const photoBlob = (ph) => new Blob([ph.buf], { type: ph.type || "image/jpeg" });
 /* ---------- CSV ---------- */
 function buildCsv(c) {
   const esc = (v) => { v = v == null ? "" : String(v); return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  const head = ["Chantier", "Commune", "Client", "Poseur", "Candélabre", "N° AGL", ...fieldDefs(c).map((f) => f.label), "Latitude", "Longitude", "Avancement (%)", "Statut",
+  const head = ["Chantier", "Commune", "Client", "Poseur", "Candélabre", "N° AGL", "Source AGL", ...fieldDefs(c).map((f) => f.label), "Latitude", "Longitude", "Avancement (%)", "Statut",
     ...c.etapes.flatMap((st) => [`${st.label} - date`, `${st.label} - photos`]), "Réserves ouvertes", "Réserves (total)", "Notes"];
   const rows = [head];
   for (const p of polesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))) {
     const pr = progress(c, p);
-    rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.agl, ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
+    rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.agl, p.agl ? p.aglSrc || "" : "", ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
       ...c.etapes.flatMap((st) => { const s = p.steps[st.id]; return [s && s.date ? frDate(s.date) : "", s ? s.photoIds.length : 0]; }),
       reservesOfPole(p.id).filter(isOpenRes).length, reservesOfPole(p.id).length, p.notes]);
   }
@@ -61,7 +61,7 @@ function buildJson(c) {
       dossier_drive: (c.drive && c.drive.folderUrl) || "" },
     candelabres: polesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true })).map((p) => {
       const pr = progress(c, p);
-      return { id: p.id, code: p.code, numero_agl: p.agl, modele: p.modele || "", champs: Object.fromEntries((c.champs || []).map((f) => [f.label, fieldVal(p, f.key)])), latitude: p.lat, longitude: p.lng, avancement_pct: pr.pct, statut: STATUS[pr.status], notes: p.notes,
+      return { id: p.id, code: p.code, numero_agl: p.agl, source_agl: p.agl ? p.aglSrc || "" : "", modele: p.modele || "", champs: Object.fromEntries((c.champs || []).map((f) => [f.label, fieldVal(p, f.key)])), latitude: p.lat, longitude: p.lng, avancement_pct: pr.pct, statut: STATUS[pr.status], notes: p.notes,
         etapes: c.etapes.map((e) => { const s = p.steps[e.id]; return { etape: e.label, realisee: stepDone(p, e), date: s && s.date || "", auteur: s && s.auteur || "", commentaire: s && s.comment || "",
           photos: pmetas.filter((m) => m.poleId === p.id && m.stepId === e.id && !m.reserveId).sort(byDate).map(photo) }; }),
         reserves: reservesOfPole(p.id).map((r) => r.code) };

@@ -489,7 +489,7 @@ async function viewPole(p) {
         const dup = p.agl && polesOf(c.id).find((x) => x.id !== p.id && x.agl === p.agl); if (dup) toast(`⚠️ N° déjà attribué à ${dup.code}`);
         await savePole(p);
       } })),
-      p.agl && p.aglSrc ? el("p", { class: "hint" + (/incomplet|corrigé/.test(p.aglSrc) ? " warn" : "") }, `Lu par : ${p.aglSrc}`) : null,
+      p.agl && p.aglSrc ? el("div", { class: "agl-src" + (/ocr|incomplet|corrigé/.test(p.aglSrc) ? " check" : "") }, `source : ${p.aglSrc}${/ocr|incomplet|corrigé/.test(p.aglSrc) ? " · à vérifier" : ""}`) : null,
       el("div", { class: "btns" }, s.photoIds.length ? el("button", { type: "button", class: "small", onclick: async () => {
         const m = byId.get(s.photoIds[s.photoIds.length - 1]); const b = m && await getPhotoBlob(m, true).catch(() => null);
         if (!b) return toast("Photo non disponible sur ce téléphone");

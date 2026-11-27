@@ -192,3 +192,4 @@ button.section-title.dd:hover{background:var(--orange-soft)}
 .ch-card.dim{opacity:.45}
 .hint.warn{color:var(--red);font-weight:600}
 .foot .ver{display:block;margin-top:6px;font-size:.72rem;opacity:.7}
+.agl-src{font-size:.72rem;color:var(--muted);margin:3px 0 0;font-style:italic}.agl-src.check{color:var(--red)}

@@ -107,7 +107,7 @@ function openImport(c, file) {
           if (lat !== null && lng !== null && Math.abs(lat) > 90 && Math.abs(lng) <= 90) [lat, lng] = [lng, lat]; // colonnes inversées
           if (lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) { p.lat = +lat.toFixed(7); p.lng = +lng.toFixed(7); nPos++; }
           if (g.modele >= 0 && (r[g.modele] || "").trim()) p.modele = r[g.modele].trim();
-          if (g.agl >= 0 && (r[g.agl] || "").trim()) p.agl = extractAgl(r[g.agl]) || r[g.agl].trim().toUpperCase();
+          if (g.agl >= 0 && (r[g.agl] || "").trim()) { p.agl = extractAgl(r[g.agl]) || r[g.agl].trim().toUpperCase(); p.aglSrc = "import CSV"; }
           p.extra = p.extra || {};
           for (const i of keep) if ((r[i] || "").trim() !== "") p.extra[keyOf[i]] = r[i].trim();
           await savePole(p); if (isNew) { poles.push(p); nNew++; } else nUpd++;
