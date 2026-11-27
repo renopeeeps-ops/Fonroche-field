@@ -98,11 +98,11 @@ function viewHome() {
     dash.replaceChildren(!sel.length ? el("div", { class: "card empty" }, "Aucun chantier sélectionné : coche au moins un chantier ci-dessus.") :
       el("div", { class: "card dash" },
         el("div", { class: "bigs" },
-          el("div", {}, el("div", { class: "dash-title" }, "Nombre de chantiers"), el("div", { class: "big" }, String(t.chantiers))),
+          el("div", {}, el("div", { class: "dash-title" }, "Chantiers suivis"), el("div", { class: "big" }, String(t.chantiers))),
           el("div", {}, el("div", { class: "dash-title" }, "Candélabres suivis"), el("div", { class: "big" }, String(t.total)))),
         el("div", { class: "dash-title" }, "Avancement de la pose"),
         kpiRow([{ n: t.done, label: "Terminés", cls: "ok" }, { n: t.started, label: "En cours", cls: "mid" }, { n: t.todo, label: "À faire", cls: "grey" }]),
-        el("div", { class: "dash-title small" }, "Réserves"),
+        el("div", { class: "dash-title small" }, "Réserves à lever"),
         kpiRow([{ n: t.resOpen, label: "Ouvertes", cls: "red" }, { n: t.resTodo, label: "À valider", cls: "red" }], "small")));
     cards.querySelectorAll(".ch-card").forEach((a) => a.classList.toggle("dim", dashOff().includes(a.dataset.id)));
   };

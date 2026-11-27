@@ -59,10 +59,38 @@ function otsu(imgData) { // binarisation noir/blanc (méthode d'Otsu) : aide qua
   for (let i = 0; i < n; i++) { const v = g[i] > thr ? 255 : 0; out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = v; out[i * 4 + 3] = 255; }
   return out;
 }
-function jsqrOn(canvas, binarize) {
-  const x = canvas.getContext("2d", { willReadFrequently: true }), id = x.getImageData(0, 0, canvas.width, canvas.height);
-  const r = jsQR(binarize ? otsu(id) : id.data, canvas.width, canvas.height, { inversionAttempts: "attemptBoth" });
-  return r && r.data ? r.data : null;
+/* Variantes de l'image (comme les « variantes » du script Python : brute / gris / Otsu), plus deux ajouts pour les photos difficiles */
+function grayOf(id) { const d = id.data, n = d.length / 4, g = new Uint8Array(n); for (let i = 0; i < n; i++) g[i] = (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000 | 0; return g; }
+function fromGray(g, w, h) { const o = new Uint8ClampedArray(w * h * 4); for (let i = 0; i < g.length; i++) { o[i * 4] = o[i * 4 + 1] = o[i * 4 + 2] = g[i]; o[i * 4 + 3] = 255; } return new ImageData(o, w, h); }
+function stretch(g) { // étire le contraste (2 %–98 %) : photos ternes, sombres ou voilées
+  const hist = new Array(256).fill(0); for (let i = 0; i < g.length; i++) hist[g[i]]++;
+  let lo = 0, hi = 255, acc = 0; for (; lo < 255; lo++) { acc += hist[lo]; if (acc > g.length * 0.02) break; }
+  acc = 0; for (; hi > 0; hi--) { acc += hist[hi]; if (acc > g.length * 0.02) break; }
+  const k = 255 / Math.max(1, hi - lo), o = new Uint8Array(g.length); for (let i = 0; i < g.length; i++) o[i] = Math.max(0, Math.min(255, (g[i] - lo) * k)); return o;
+}
+function adaptive(g, w, h) { // seuil local (moyenne du voisinage) : ombres et reflets
+  const W = w + 1, I = new Uint32Array(W * (h + 1));
+  for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += g[y * w + x]; I[(y + 1) * W + x + 1] = I[y * W + x + 1] + row; } }
+  const r = Math.max(8, Math.round(Math.min(w, h) / 24)), o = new Uint8Array(g.length);
+  for (let y = 0; y < h; y++) { const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+    for (let x = 0; x < w; x++) { const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), n = (x1 - x0) * (y1 - y0);
+      const m = (I[y1 * W + x1] - I[y0 * W + x1] - I[y1 * W + x0] + I[y0 * W + x0]) / n; o[y * w + x] = g[y * w + x] < m - 6 ? 0 : 255; } }
+  return o;
+}
+let zbarOk = null;
+async function zbarDecode(id) {
+  if (zbarOk === false || !window.zbarWasm) return null;
+  try { const r = await zbarWasm.scanImageData(id); zbarOk = true; const q = r.find((x) => /QR/i.test(x.typeName || "")) || r[0]; return q ? q.decode() : null; }
+  catch (e) { zbarOk = false; console.warn("ZBar indisponible", e); return null; }
+}
+function jsqrData(id) { const r = jsQR(id.data, id.width, id.height, { inversionAttempts: "attemptBoth" }); return r && r.data ? r.data : null; }
+async function decodeCanvas(cv) { // essaie ZBar puis jsQR sur chaque variante ; retourne le texte du premier qui lit
+  const x = cv.getContext("2d", { willReadFrequently: true }), id = x.getImageData(0, 0, cv.width, cv.height), w = cv.width, h = cv.height;
+  let r = (await zbarDecode(id)) || jsqrData(id); if (r) return r;
+  const g = grayOf(id);
+  const variants = [() => fromGray(stretch(g), w, h), () => new ImageData(otsu(id), w, h), () => fromGray(adaptive(stretch(g), w, h), w, h)];
+  for (const mk of variants) { await tick(); const v = mk(); r = (await zbarDecode(v)) || jsqrData(v); if (r) return r; }
+  return null;
 }
 
 /* ---------- Lecture du QR code ---------- */
@@ -73,7 +101,7 @@ async function readQr(file, budgetMs = 7000) {
   }
   const m = Math.max(base.width, base.height);
   const scales = m > 2400 ? [0.5, 1, 0.25] : m < 1000 ? [1, 2] : [1, 0.5, 1.5];
-  const tryCanvas = async (cv) => { await tick(); return jsqrOn(cv, false) || (await tick(), jsqrOn(cv, true)); };
+  const tryCanvas = async (cv) => { await tick(); return decodeCanvas(cv); };
   for (const s of scales) { if (over()) return null; const r = await tryCanvas(render(base, 0, s)); if (r) return r; }       // 1. image entière
   for (const n of [2, 3]) {                                                                                                // 2. découpée en morceaux : QR petit dans une grande photo
     const tw = base.width / n, th = base.height / n, ov = 0.25;
