@@ -157,6 +157,47 @@ function viewChantier(c, tab) {
   return viewMap(c);
 }
 
+/* ---- Filtres (liste + carte) : recherche, état, champs du candélabre, étapes validées ou non ---- */
+const FILT = {};
+const filtOf = (c) => (FILT[c.id] = FILT[c.id] || { q: "", status: "all", fields: {}, steps: {}, agl: "", pos: "", res: "" });
+const filtCount = (f) => (f.q.trim() ? 1 : 0) + (f.status !== "all" ? 1 : 0) + Object.values(f.fields).filter(Boolean).length + Object.values(f.steps).filter(Boolean).length + (f.agl ? 1 : 0) + (f.pos ? 1 : 0) + (f.res ? 1 : 0);
+function poleMatches(c, p, f, pr) {
+  pr = pr || progress(c, p);
+  if (f.status !== "all" && pr.status !== +f.status) return false;
+  const q = f.q.trim().toLowerCase();
+  if (q && !(p.code + " " + p.agl + " " + fieldDefs(c).map((d) => fieldVal(p, d.key)).join(" ")).toLowerCase().includes(q)) return false;
+  for (const [k, v] of Object.entries(f.fields)) if (v && fieldVal(p, k) !== v) return false;
+  for (const st of c.etapes) { const v = f.steps[st.id]; if (v && (v === "done") !== !!stepDone(p, st)) return false; }
+  if (f.agl && (f.agl === "yes") !== !!p.agl) return false;
+  if (f.pos && (f.pos === "yes") !== hasPos(p)) return false;
+  if (f.res && (f.res === "yes") !== (openReserves(reservesOfPole(p.id)).length > 0)) return false;
+  return true;
+}
+function filterPanel(c, onChange) {
+  const f = filtOf(c), box = el("div", { class: "filtpanel" });
+  const sel = (label, opts, get, set) => el("label", {}, label, el("select", { onchange: (e) => { set(e.target.value); onChange(); } },
+    ...opts.map(([v, l]) => el("option", { value: v, selected: v === get() }, l))));
+  const build = () => {
+    const ps = polesOf(c.id), kids = [];
+    kids.push(el("input", { type: "search", placeholder: "Rechercher (code, AGL, modèle, autres champs)…", value: f.q, oninput: (e) => { f.q = e.target.value; onChange(); } }));
+    kids.push(sel("État", [["all", "Tous"], ["0", "À faire"], ["1", "En cours"], ["2", "Terminés"]], () => f.status, (v) => { f.status = v; }));
+    const stepOpts = [["", "Peu importe"], ["done", "✅ validée"], ["todo", "⬜ non validée"]];
+    kids.push(el("div", { class: "filt-h" }, "Étapes"), el("div", { class: "filtgrid" }, ...c.etapes.map((st) => sel(st.label, stepOpts, () => f.steps[st.id] || "", (v) => { f.steps[st.id] = v; }))));
+    const defs = fieldDefs(c).filter((d) => ps.some((p) => fieldVal(p, d.key)));
+    if (defs.length) kids.push(el("div", { class: "filt-h" }, "Champs de la fiche"), el("div", { class: "filtgrid" }, ...defs.map((d) => {
+      const vals = [...new Set(ps.map((p) => fieldVal(p, d.key)).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), "fr", { numeric: true }));
+      return sel(d.label, [["", "Tous"], ...vals.map((v) => [v, `${v} (${ps.filter((p) => fieldVal(p, d.key) === v).length})`])], () => f.fields[d.key] || "", (v) => { f.fields[d.key] = v; });
+    })));
+    kids.push(el("div", { class: "filt-h" }, "Autres"), el("div", { class: "filtgrid" },
+      sel("N° AGL", [["", "Tous"], ["yes", "Renseigné"], ["no", "Manquant"]], () => f.agl, (v) => { f.agl = v; }),
+      sel("Position GPS", [["", "Toutes"], ["yes", "Avec position"], ["no", "Sans position"]], () => f.pos, (v) => { f.pos = v; }),
+      sel("Réserves ouvertes", [["", "Peu importe"], ["yes", "Avec"], ["no", "Sans"]], () => f.res, (v) => { f.res = v; })));
+    kids.push(el("div", { class: "btns" }, el("button", { type: "button", class: "small", onclick: () => { Object.assign(f, { q: "", status: "all", fields: {}, steps: {}, agl: "", pos: "", res: "" }); build(); onChange(); } }, "↺ Réinitialiser les filtres")));
+    box.replaceChildren(...kids);
+  };
+  build(); return box;
+}
+
 /* ---- Carte ---- */
 const resIcon = (r) => L.divIcon({ className: "", html: `<div class="rpin" style="background:${resColor[r.statut]}">⚠</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
 const mapSel = {};           // candélabre sélectionné, par chantier (retrouvé en revenant sur la carte)
@@ -190,11 +231,28 @@ function viewMap(c) {
   split.addEventListener("dblclick", () => { setW(0); try { localStorage.removeItem("sc-panel-w"); } catch {} if (map) map.invalidateSize(); });
   const btnAdd = el("button", { class: "primary", type: "button", onclick: () => setAdding(!adding) }, "＋ Point sur la carte");
   try { clustersOn = localStorage.getItem("sc-clusters") !== "0"; } catch {}
-  const btnClu = el("button", { type: "button", class: clustersOn ? "on" : "", onclick: () => {
+  const ICO = {
+    layers: '<path d="M12 3 2 8.5l10 5.5 10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/>',
+    filter: '<path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z"/>',
+    full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+    exit: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+    hatch: '<circle cx="12" cy="12" r="9"/><clipPath id="hc"><circle cx="12" cy="12" r="9"/></clipPath><g clip-path="url(#hc)" stroke-width="1.6"><path d="M-2 14 14-2M-2 20 20-2M0 26 26 0M6 26 26 6M12 26 26 12"/></g>',
+  };
+  const svg = (k) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${ICO[k]}</svg>`;
+  const cbtn = (k, title, fn) => { const a = el("a", { href: "#", title, role: "button", "aria-label": title }); a.innerHTML = svg(k); a.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); fn(e); }); return a; };
+  try { clustersOn = localStorage.getItem("sc-clusters") !== "0"; } catch {}
+  const btnClu = cbtn("hatch", "", () => {
     clustersOn = !clustersOn; try { localStorage.setItem("sc-clusters", clustersOn ? "1" : "0"); } catch {}
-    btnClu.classList.toggle("on", clustersOn); btnClu.textContent = clustersOn ? "🔵 Grappes : oui" : "⚪ Grappes : non"; draw();
-  } }, clustersOn ? "🔵 Grappes : oui" : "⚪ Grappes : non");
-  const btnFull = el("button", { type: "button", onclick: () => setFull(!full) }, "⛶ Plein écran");
+    cluState(); draw();
+  });
+  const cluState = () => { btnClu.classList.toggle("on", clustersOn); btnClu.title = clustersOn ? "Grappes activées (toucher pour dégrouper)" : "Grappes désactivées (toucher pour regrouper)"; };
+  cluState();
+  const btnFull = cbtn("full", "Plein écran", () => setFull(!full));
+  const btnFilt = cbtn("filter", "Filtres", () => { filtBox.hidden = !filtBox.hidden; layMenu.hidden = true; });
+  const btnLay = cbtn("layers", "Fond de carte", () => { fillLay(); layMenu.hidden = !layMenu.hidden; filtBox.hidden = true; });
+  const layMenu = el("div", { class: "layermenu", hidden: true });
+  const filtBox = el("div", { class: "layermenu filtbox", hidden: true });
+  const filtChanged = () => { const n = filtCount(filtOf(c)); btnFilt.classList.toggle("has", n > 0); btnFilt.title = n ? `Filtres (${n} actif${n > 1 ? "s" : ""})` : "Filtres"; draw(); };
   const tools = el("div", { class: "maptools" }, btnAdd,
     el("button", { type: "button", onclick: async () => { // créer un candélabre à la position GPS
       try {
@@ -210,7 +268,7 @@ function viewMap(c) {
         if (me) me.remove(); me = L.circleMarker([pos.lat, pos.lng], { radius: 8, color: "#fff", weight: 3, fillColor: "#2563eb", fillOpacity: 1 }).addTo(map);
         map.setView([pos.lat, pos.lng], Math.max(map.getZoom(), 19));
       } catch (e) { toast("⚠️ " + e.message, 5000); }
-    } }, "📍 Ma position"), btnClu, btnFull);
+    } }, "📍 Ma position"));
   mv.append(tools, el("div", { class: "mapbody" }, el("div", { class: "mapframe" }, mapEl, banner, moveBanner, legend), split, panel));
   app.append(mv);
 
@@ -220,7 +278,7 @@ function viewMap(c) {
     if (full) mv.style.height = ""; else mv.style.height = Math.max(360, window.innerHeight - mv.getBoundingClientRect().top - 10) + "px";
     map.invalidateSize();
   };
-  const setFull = (v) => { full = v; mv.classList.toggle("full", v); document.body.classList.toggle("mapfull", v); btnFull.textContent = v ? "✕ Quitter le plein écran" : "⛶ Plein écran"; fit(); setTimeout(fit, 80); };
+  const setFull = (v) => { full = v; mv.classList.toggle("full", v); document.body.classList.toggle("mapfull", v); btnFull.innerHTML = svg(v ? "exit" : "full"); btnFull.title = v ? "Quitter le plein écran" : "Plein écran"; fit(); setTimeout(fit, 80); };
   window.addEventListener("resize", fit); window.addEventListener("orientationchange", fit);
   document.body.classList.add("mapwide");
   mapOff = () => { document.body.classList.remove("mapwide"); window.removeEventListener("resize", fit); window.removeEventListener("orientationchange", fit); document.body.classList.remove("mapfull"); };
@@ -235,19 +293,15 @@ function viewMap(c) {
   let curBase = "plan"; try { curBase = localStorage.getItem("sc-map-base") || "plan"; } catch {}
   if (!BASES.some((x) => x.k === curBase)) curBase = "plan";
   const setBase = (k) => { curBase = k; for (const x of BASES) { if (x.k === k) x.layer.addTo(map); else if (map.hasLayer(x.layer)) map.removeLayer(x.layer); } try { localStorage.setItem("sc-map-base", k); } catch {} };
-  const LayerCtl = L.Control.extend({ options: { position: "topright" }, onAdd() {
-    const box = el("div", { class: "leaflet-bar layerctl" });
-    const btn = el("a", { href: "#", title: "Fond de carte", role: "button", "aria-label": "Fond de carte" });
-    btn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#150058" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3 2 8.5l10 5.5 10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/></svg>';
-    const menu = el("div", { class: "layermenu", hidden: true });
-    const fill = () => { menu.replaceChildren(...BASES.map((x) => el("button", { type: "button", class: x.k === curBase ? "on" : "", onclick: () => { setBase(x.k); fill(); menu.hidden = true; } }, (x.k === curBase ? "● " : "○ ") + x.label))); };
-    fill();
-    btn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); fill(); menu.hidden = !menu.hidden; });
+  const fillLay = () => { layMenu.replaceChildren(...BASES.map((x) => el("button", { type: "button", class: x.k === curBase ? "on" : "", onclick: () => { setBase(x.k); layMenu.hidden = true; } }, (x.k === curBase ? "● " : "○ ") + x.label))); };
+  const MapCtl = L.Control.extend({ options: { position: "topright" }, onAdd() {
+    const box = el("div", { class: "leaflet-bar layerctl" }, btnLay, btnFilt, btnClu, btnFull, layMenu, filtBox);
     L.DomEvent.disableClickPropagation(box); L.DomEvent.disableScrollPropagation(box);
-    map.on("click", () => { menu.hidden = true; });
-    box.append(btn, menu); return box;
+    map.on("click", () => { layMenu.hidden = true; filtBox.hidden = true; });
+    return box;
   } });
-  setBase(curBase); new LayerCtl().addTo(map);
+  filtBox.append(filterPanel(c, filtChanged));
+  setBase(curBase); new MapCtl().addTo(map);
   const layer = L.layerGroup().addTo(map);   // point sélectionné / en déplacement, toujours visible seul
   const cluster = L.markerClusterGroup({ maxClusterRadius: 40, spiderfyOnMaxZoom: true, zoomToBoundsOnClick: true, showCoverageOnHover: false, animate: false, animateAddingMarkers: false,
     iconCreateFunction: (cl) => { const n = cl.getChildCount(); return L.divIcon({ className: "", html: `<div class="clu">${n}</div>`, iconSize: [38, 38], iconAnchor: [19, 19] }); } }).addTo(map);
@@ -258,7 +312,7 @@ function viewMap(c) {
   /* Points */
   const draw = () => { // (re)dessine les points : aussi quand un collègue modifie quelque chose
     layer.clearLayers(); cluster.clearLayers();
-    const ps = polesOf(c.id), wp = ps.filter(hasPos), pts = [];
+    const ps = polesOf(c.id), ff = filtOf(c), wp = ps.filter(hasPos).filter((p) => p.id === selId || poleMatches(c, p, ff)), pts = [];
     for (const p of wp) {
       const pr = progress(c, p), m = p.code.match(/(\d+)$/), short = m ? m[1].slice(-3) : p.code.slice(0, 3), nres = openReserves(reservesOfPole(p.id)).length, sel = p.id === selId;
       const mv0 = sel && moving, ll = mv0 && movePos ? [movePos.lat, movePos.lng] : [+p.lat, +p.lng];
@@ -272,7 +326,7 @@ function viewMap(c) {
       pts.push([+r.lat, +r.lng]);
     }
     if (pts.length && !fitted && !selId) { map.fitBounds(pts, { padding: [40, 40], maxZoom: 19 }); fitted = true; }
-    legendCount.textContent = `${wp.length}/${ps.length} positionnés`;
+    legendCount.textContent = filtCount(ff) ? `${wp.length} affiché(s) sur ${ps.length} · filtre actif` : `${wp.length}/${ps.length} positionnés`;
   };
 
   /* Fiche du point sélectionné, dans le même écran que la carte (photos comprises) */
@@ -369,14 +423,12 @@ function fieldFilter(c, redraw) { // « Filtrer par : [champ] [valeur] » d'apr�
   return el("div", { class: "row", style: "margin:8px 0" }, fs, vs);
 }
 function viewList(c) {
-  const app = $("#app"), holder = el("div");
+  const app = $("#app"), holder = el("div"), f = filtOf(c), count = el("div", { class: "hint", style: "margin:6px 0" });
   const draw = () => {
     holder.replaceChildren();
-    const q = listQuery.trim().toLowerCase();
     const rows = polesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))
-      .map((p) => ({ p, pr: progress(c, p) }))
-      .filter(({ p, pr }) => (listFilter === "all" || pr.status === +listFilter) && (!listField || fieldVal(p, listField) === listValue)
-        && (!q || (p.code + " " + p.agl + " " + fieldDefs(c).map((f) => fieldVal(p, f.key)).join(" ")).toLowerCase().includes(q)));
+      .map((p) => ({ p, pr: progress(c, p) })).filter(({ p, pr }) => poleMatches(c, p, f, pr));
+    const n = filtCount(f); count.textContent = `${rows.length} candélabre(s) sur ${polesOf(c.id).length}${n ? ` · ${n} filtre(s) actif(s)` : ""}`; sum.textContent = `🔎 Filtres${n ? ` (${n})` : ""}`;
     if (!rows.length) holder.append(el("p", { class: "empty" }, "Aucun candélabre."));
     for (const { p, pr } of rows) {
       holder.append(el("a", { class: "pole-row", href: `#/p/${p.id}` }, el("i", { class: `dot s${pr.status}` }),
@@ -386,16 +438,11 @@ function viewList(c) {
         el("div", { class: "pct" }, pr.pct + " %")));
     }
   };
-  const chips = el("div", { class: "chips" }, ...[["all", "Tous"], ["0", "À faire"], ["1", "En cours"], ["2", "Terminés"]].map(([k, l]) =>
-    el("button", { type: "button", class: "chip" + (listFilter === k ? " on" : ""), onclick: (e) => {
-      listFilter = k; chips.querySelectorAll(".chip").forEach((b) => b.classList.remove("on")); e.target.classList.add("on"); draw();
-    } }, l)));
+  const sum = el("summary", {}, "🔎 Filtres");
+  const det = el("details", { class: "filtdet" }, sum, filterPanel(c, draw)); det.open = filtCount(f) > 0;
   app.append(el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: async () => {
     const p = newPole(c.id, nextCode(c.id)); await savePole(p); poles.push(p); go(`#/p/${p.id}`);
-  } }, "＋ Ajouter un candélabre")),
-    fieldFilter(c, draw),
-    el("input", { type: "search", placeholder: "Rechercher (code, AGL, modèle, autres champs)…", value: listQuery, oninput: (e) => { listQuery = e.target.value; draw(); } }),
-    chips, holder);
+  } }, "＋ Ajouter un candélabre")), det, count, holder);
   draw();
 }
 
