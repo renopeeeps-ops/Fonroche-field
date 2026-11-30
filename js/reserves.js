@@ -81,7 +81,7 @@ function viewReserves(c) {
 }
 
 /* =============================== NOUVELLE RÉSERVE =============================== */
-async function viewReserveNew(c, poleId) {
+async function viewReserveNew(c, poleId, qLat, qLng) {
   holdRender = true; // on ne rafraîchit pas ce formulaire pendant la saisie
   const back = poleId && poleId !== "-" && poleById(poleId) ? `#/p/${poleId}` : `#/c/${c.id}/reserves`;
   setHeader("Nouvelle réserve", c.nom || "Chantier", back);
@@ -146,6 +146,7 @@ async function viewReserveNew(c, poleId) {
       }, "Enregistrement…");
       holdRender = false; toast(`Réserve ${r.code} enregistrée`); go(`#/r/${r.id}`); autoFlush();
     } }, "✅ Enregistrer la réserve"), el("button", { type: "button", onclick: () => { holdRender = false; go(back); } }, "Annuler")));
+  if (qLat && qLng && !isNaN(+qLat) && !isNaN(+qLng)) { lat.value = qLat; lng.value = qLng; } // point touché sur la carte
   setKind(kind);
 }
 

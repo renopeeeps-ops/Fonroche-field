@@ -6,6 +6,7 @@ let map = null, objectUrls = [], lastTab = {}, listFilter = "all", listQuery = "
 const hasPos = (p) => p.lat !== "" && p.lng !== "" && !isNaN(+p.lat) && !isNaN(+p.lng);
 
 function cleanup() {
+  if (mapOff) { mapOff(); mapOff = null; } panelHook = null;
   if (map) { map.remove(); map = null; }
   mapRefresh = null; holdRender = false;
   objectUrls.forEach((u) => URL.revokeObjectURL(u)); objectUrls = [];
@@ -26,7 +27,7 @@ async function route() {
     if (parts[0] === "c" && chantierById(parts[1])) return viewChantier(chantierById(parts[1]), parts[2] || "map");
     if (parts[0] === "p" && poleById(parts[1])) return await viewPole(poleById(parts[1]));
     if (parts[0] === "r" && reserveById(parts[1])) return viewReserve(reserveById(parts[1]));
-    if (parts[0] === "rn" && chantierById(parts[1])) return await viewReserveNew(chantierById(parts[1]), parts[2] || "");
+    if (parts[0] === "rn" && chantierById(parts[1])) return await viewReserveNew(chantierById(parts[1]), parts[2] || "", parts[3], parts[4]);
     if (parts[0] === "me") return viewMe();
     return viewHome();
   } catch (e) { console.error(e); app.append(el("div", { class: "card" }, "Erreur d’affichage : " + e.message)); }
@@ -158,22 +159,35 @@ function viewChantier(c, tab) {
 
 /* ---- Carte ---- */
 const resIcon = (r) => L.divIcon({ className: "", html: `<div class="rpin" style="background:${resColor[r.statut]}">⚠</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
+const mapSel = {};           // candélabre sélectionné, par chantier (retrouvé en revenant sur la carte)
+let panelHook = null, mapOff = null; // panelHook : la fiche est affichée dans le panneau de la carte
+const refreshView = async () => { if (panelHook) await panelHook.refresh(); else await rerender(); };
+
 function viewMap(c) {
-  const app = $("#app"), ps = polesOf(c.id), withPos = ps.filter(hasPos);
-  const legend = el("div", { class: "legend" },
+  const app = $("#app");
+  let sat = false, me = null, plan, img, adding = false, draft = null, moving = false, movePos = null, full = false, selId = mapSel[c.id] && poleById(mapSel[c.id]) ? mapSel[c.id] : null, fitted = false;
+  const legendCount = el("span", {});
+  const legend = el("div", { class: "legend maplegend" },
     el("span", {}, el("i", { class: "dot s0" }), "À faire"), el("span", {}, el("i", { class: "dot s1" }), "En cours"), el("span", {}, el("i", { class: "dot s2" }), "Terminé"),
-    el("span", {}, el("i", { class: "dot", style: "background:#c0392b" }), "Réserve ouverte"),
-    el("span", { id: "posCount" }, `${withPos.length}/${ps.length} positionnés`));
-  let sat = false, me = null, plan, img, layer = null;
-  const tools = el("div", { class: "maptools" },
-    el("button", { class: "primary", type: "button", onclick: async () => {
+    el("span", {}, el("i", { class: "dot", style: "background:#c0392b" }), "Réserve"), legendCount);
+  const setAdding = (v) => { if (v && moving) endMove(false); adding = v; btnAdd.classList.toggle("on", v); banner.hidden = !v; mapEl.classList.toggle("adding", v); if (!v && draft) { draft.remove(); draft = null; } };
+  const banner = el("div", { class: "addbanner", hidden: true }, "Touche la carte à l’endroit exact du point (tu pourras le déplacer)", el("button", { type: "button", class: "small", onclick: () => setAdding(false) }, "Annuler"));
+  const moveBanner = el("div", { class: "addbanner", hidden: true }, "Fais glisser le point (ou touche la carte) à sa bonne position",
+    el("button", { type: "button", class: "small primary", onclick: () => endMove(true) }, "✅ Valider"), el("button", { type: "button", class: "small", onclick: () => endMove(false) }, "Annuler"));
+  const mapEl = el("div", { id: "map" });
+  const panel = el("div", { class: "mappanel", hidden: true });
+  const mv = el("div", { class: "mapview" });
+  const btnAdd = el("button", { class: "primary", type: "button", onclick: () => setAdding(!adding) }, "＋ Point sur la carte");
+  const btnFull = el("button", { type: "button", onclick: () => setFull(!full) }, "⛶ Plein écran");
+  const tools = el("div", { class: "maptools" }, btnAdd,
+    el("button", { type: "button", onclick: async () => { // créer un candélabre à la position GPS
       try {
         const pos = await withBusy(() => getPosFine(), "Recherche de la position…");
         const p = newPole(c.id, nextCode(c.id)); p.lat = pos.lat; p.lng = pos.lng;
-        await savePole(p); poles.push(p); toast(`Candélabre ${p.code} créé à ta position (±${pos.acc} m)`); go(`#/p/${p.id}`);
+        await savePole(p); poles.push(p); toast(`Candélabre ${p.code} créé à ta position (±${pos.acc} m)`); select(p.id);
       } catch (e) { toast("⚠️ " + e.message, 5000); }
-    } }, "＋ Candélabre ici"),
-    el("button", { type: "button", onclick: () => go(`#/rn/${c.id}/-`) }, "⚠️ Réserve ici"),
+    } }, "📍＋ Point ici (GPS)"),
+    el("button", { type: "button", onclick: () => go(`#/rn/${c.id}/-`) }, "⚠️ Réserve ici (GPS)"),
     el("button", { type: "button", onclick: async () => {
       try {
         const pos = await withBusy(() => getPosFine(), "Recherche de la position…");
@@ -184,34 +198,100 @@ function viewMap(c) {
     el("button", { type: "button", onclick: (e) => {
       sat = !sat; if (sat) { map.removeLayer(plan); img.addTo(map); } else { map.removeLayer(img); plan.addTo(map); }
       e.target.textContent = sat ? "🗺️ Plan" : "🛰️ Satellite IGN";
-    } }, "🛰️ Satellite IGN"));
-  app.append(el("div", { class: "card" }, tools, el("div", { class: "mapwrap" }, el("div", { id: "map" })), legend, el("p", { class: "hint", id: "noPos" })));
+    } }, "🛰️ Satellite IGN"), btnFull);
+  mv.append(tools, el("div", { class: "mapbody" }, el("div", { class: "mapframe" }, mapEl, banner, moveBanner, legend), panel));
+  app.append(mv);
+
+  /* Taille : la carte occupe tout l'écran restant (ou tout l'écran en plein écran) */
+  const fit = () => {
+    if (!map) return;
+    if (full) mv.style.height = ""; else mv.style.height = Math.max(360, window.innerHeight - mv.getBoundingClientRect().top - 10) + "px";
+    map.invalidateSize();
+  };
+  const setFull = (v) => { full = v; mv.classList.toggle("full", v); document.body.classList.toggle("mapfull", v); btnFull.textContent = v ? "✕ Quitter le plein écran" : "⛶ Plein écran"; fit(); setTimeout(fit, 80); };
+  window.addEventListener("resize", fit); window.addEventListener("orientationchange", fit);
+  mapOff = () => { window.removeEventListener("resize", fit); window.removeEventListener("orientationchange", fit); document.body.classList.remove("mapfull"); };
 
   const maxZ = CONFIG.mapMaxZoom || 21;
-  map = L.map("map", { zoomControl: true, attributionControl: true, maxZoom: maxZ }).setView([46.6, 2.4], 6);
+  map = L.map(mapEl, { zoomControl: true, attributionControl: true, maxZoom: maxZ }).setView([46.6, 2.4], 6);
   plan = L.tileLayer(CONFIG.tilesPlan, { maxZoom: maxZ, maxNativeZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
   img = L.tileLayer(CONFIG.tilesSat, { maxZoom: maxZ, maxNativeZoom: CONFIG.satNativeZoom || 19, attribution: "Photos aériennes © IGN (Géoplateforme)" });
-  layer = L.layerGroup().addTo(map);
-  let fitted = false;
-  const draw = () => { // (re)dessine les points : appelé aussi quand un collègue modifie quelque chose
+  const layer = L.layerGroup().addTo(map);
+
+  /* Points */
+  const draw = () => { // (re)dessine les points : aussi quand un collègue modifie quelque chose
     layer.clearLayers();
-    const ps2 = polesOf(c.id), wp = ps2.filter(hasPos), pts = [];
+    const ps = polesOf(c.id), wp = ps.filter(hasPos), pts = [];
     for (const p of wp) {
-      const pr = progress(c, p), m = p.code.match(/(\d+)$/), short = m ? m[1].slice(-3) : p.code.slice(0, 3), nres = openReserves(reservesOfPole(p.id)).length;
-      L.marker([+p.lat, +p.lng], { icon: L.divIcon({ className: "", html: `<div class="pin s${pr.status}${nres ? " hasres" : ""}">${short}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
-        .addTo(layer).bindTooltip(`${p.code}${p.agl ? " · " + p.agl : ""}${p.modele ? " · " + p.modele : ""} — ${pr.pct} %${nres ? " · ⚠️ " + nres + " réserve(s)" : ""}`).on("click", () => go(`#/p/${p.id}`));
+      const pr = progress(c, p), m = p.code.match(/(\d+)$/), short = m ? m[1].slice(-3) : p.code.slice(0, 3), nres = openReserves(reservesOfPole(p.id)).length, sel = p.id === selId;
+      const mv0 = sel && moving, ll = mv0 && movePos ? [movePos.lat, movePos.lng] : [+p.lat, +p.lng];
+      const mk = L.marker(ll, { draggable: !!mv0, zIndexOffset: sel ? 1000 : 0, icon: L.divIcon({ className: "", html: `<div class="pin s${pr.status}${nres ? " hasres" : ""}${sel ? " sel" : ""}">${short}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
+      mk.addTo(layer).bindTooltip(`${p.code}${p.agl ? " · " + p.agl : ""}${p.modele ? " · " + p.modele : ""} — ${pr.pct} %${nres ? " · ⚠️ " + nres + " réserve(s)" : ""}`).on("click", () => { if (!adding && !moving) select(p.id); });
+      if (mv0) mk.on("dragend", () => { movePos = mk.getLatLng(); });
       pts.push([+p.lat, +p.lng]);
     }
     for (const r of reservesOf(c.id).filter((x) => x.kind === "autre" && x.statut !== "validee" && hasPos(x))) {
-      L.marker([+r.lat, +r.lng], { icon: resIcon(r) }).addTo(layer).bindTooltip(`${r.code} · ${r.titre} (${RES_STATUT[r.statut]})`).on("click", () => go(`#/r/${r.id}`));
+      L.marker([+r.lat, +r.lng], { icon: resIcon(r) }).addTo(layer).bindTooltip(`${r.code} · ${r.titre} (${RES_STATUT[r.statut]})`).on("click", () => { if (!adding) go(`#/r/${r.id}`); });
       pts.push([+r.lat, +r.lng]);
     }
-    if (pts.length && !fitted) { map.fitBounds(pts, { padding: [40, 40], maxZoom: 19 }); fitted = true; }
-    const pc = $("#posCount"); if (pc) pc.textContent = `${wp.length}/${ps2.length} positionnés`;
-    const np = $("#noPos"); if (np) np.textContent = ps2.length - wp.length ? `${ps2.length - wp.length} candélabre(s) sans position : ouvre-les depuis la liste pour les positionner.` : "";
+    if (pts.length && !fitted && !selId) { map.fitBounds(pts, { padding: [40, 40], maxZoom: 19 }); fitted = true; }
+    legendCount.textContent = `${wp.length}/${ps.length} positionnés`;
   };
-  draw(); mapRefresh = draw;
-  setTimeout(() => map && map.invalidateSize(), 80);
+
+  /* Fiche du point sélectionné, dans le même écran que la carte (photos comprises) */
+  async function renderPanel(keepScroll) {
+    const p = selId && poleById(selId);
+    if (!p) { selId = null; mapSel[c.id] = null; panel.hidden = true; panelHook = null; fit(); return; }
+    const st = panel.scrollTop, wasHidden = panel.hidden, pr = progress(c, p), bodyEl = el("div", { class: "panelbody" });
+    panel.hidden = false;
+    panel.replaceChildren(el("div", { class: "panelhead" }, el("b", {}, p.code), el("span", { class: `badge s${pr.status}` }, `${STATUS[pr.status]} · ${pr.pct} %`), el("span", { style: "flex:1" }),
+      el("button", { type: "button", class: "small", onclick: startMove }, "✋ Déplacer"),
+      el("button", { type: "button", class: "small", onclick: () => go(`#/p/${p.id}`) }, "Ouvrir ↗"),
+      el("button", { type: "button", class: "small", "aria-label": "Fermer la fiche", onclick: () => select(null) }, "✕")), bodyEl);
+    panelHook = { refresh: async () => { draw(); await renderPanel(true); }, close: () => select(null) };
+    await viewPole(p, bodyEl);
+    panel.scrollTop = keepScroll ? st : 0;
+    if (wasHidden) fit();
+  }
+  async function select(id) {
+    selId = id; mapSel[c.id] = id; draw(); await renderPanel(false);
+    const p = id && poleById(id); if (p && hasPos(p)) setTimeout(() => map && map.setView([+p.lat, +p.lng], Math.max(map.getZoom(), 17), { animate: true }), 60);
+  }
+
+  /* Déplacer un candélabre existant : on fait glisser le point (ou on touche la carte), puis on valide */
+  function startMove() {
+    const p = selId && poleById(selId); if (!p) return;
+    setAdding(false); moving = true; movePos = hasPos(p) ? L.latLng(+p.lat, +p.lng) : map.getCenter();
+    moveBanner.hidden = false; draw(); if (!hasPos(p)) toast("Ce point n’avait pas de position : place-le sur la carte");
+  }
+  async function endMove(ok) {
+    const p = selId && poleById(selId);
+    if (ok && p && movePos) { p.lat = +movePos.lat.toFixed(7); p.lng = +movePos.lng.toFixed(7); await savePole(p); toast(`📍 ${p.code} déplacé`); }
+    moving = false; movePos = null; moveBanner.hidden = true; draw(); if (ok) renderPanel(true);
+  }
+
+  /* Ajouter un point en touchant la carte */
+  const placeDraft = (ll) => {
+    const codeIn = el("input", { value: nextCode(c.id), "aria-label": "Code du candélabre" }), coords = el("div", { class: "hint" });
+    const upd = () => { const q = draft.getLatLng(); coords.textContent = `${q.lat.toFixed(6)}, ${q.lng.toFixed(6)} — déplace le point pour affiner`; };
+    const create = async () => {
+      const q = draft.getLatLng(), code = codeIn.value.trim() || nextCode(c.id);
+      if (polesOf(c.id).some((x) => x.code === code)) return toast(`⚠️ Le code ${code} existe déjà`);
+      const p = newPole(c.id, code); p.lat = +q.lat.toFixed(7); p.lng = +q.lng.toFixed(7); await savePole(p); poles.push(p);
+      setAdding(false); toast(`Candélabre ${code} ajouté`); select(p.id);
+    };
+    const pop = el("div", { class: "pop" }, el("b", {}, "Nouveau point"), el("label", {}, "Code", codeIn), coords,
+      el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: create }, "✅ Candélabre"),
+        el("button", { type: "button", class: "small", onclick: () => { const q = draft.getLatLng(); go(`#/rn/${c.id}/-/${q.lat.toFixed(7)}/${q.lng.toFixed(7)}`); } }, "⚠️ Réserve")));
+    L.DomEvent.disableClickPropagation(pop);
+    draft = L.marker(ll, { draggable: true, zIndexOffset: 2000, icon: L.divIcon({ className: "", html: '<div class="pin draft">＋</div>', iconSize: [30, 30], iconAnchor: [15, 15] }) }).addTo(map);
+    draft.bindPopup(pop, { closeOnClick: false, autoClose: false, minWidth: 230 }); draft.on("dragend", upd); upd(); draft.openPopup();
+  };
+  map.on("click", (e) => { if (moving) { movePos = e.latlng; draw(); return; } if (!adding) return; if (draft) { draft.setLatLng(e.latlng); draft.fire("dragend"); draft.openPopup(); } else placeDraft(e.latlng); });
+
+  draw(); mapRefresh = () => { if (moving) return; draw(); if (selId) renderPanel(true); };
+  fit(); setTimeout(fit, 120);
+  if (selId) select(selId);
 }
 
 /* ---- Liste ---- */
@@ -426,21 +506,21 @@ async function addPhotos(p, c, step, files) {
       if (step.kind === "qr") await handleQr(p, c, await loadImage(f).then(() => f, () => comp.blob), set); // photo d'origine (pleine résolution)
     }
   }, "Traitement de la photo…");
-  await rerender();
+  await refreshView();
   autoFlush();
 }
 
-async function viewPole(p) {
-  const c = chantierById(p.chantierId), app = $("#app");
+async function viewPole(p, host = null) { // host : élément où dessiner la fiche (panneau de la carte) ; sinon page entière
+  const c = chantierById(p.chantierId), app = host || $("#app");
   const pr = progress(c, p);
-  setHeader(p.code, `${c.nom || "Chantier"}${c.commune ? " · " + c.commune : ""}`, `#/c/${c.id}/${lastTab[c.id] || "list"}`);
+  if (!host) setHeader(p.code, `${c.nom || "Chantier"}${c.commune ? " · " + c.commune : ""}`, `#/c/${c.id}/${lastTab[c.id] || "list"}`);
   const byId = new Map(pmetas.filter((m) => m.poleId === p.id && m.stepId).map((m) => [m.id, m]));
 
   /* Identité + position */
   const lat = el("input", { value: p.lat, inputmode: "decimal", placeholder: "Latitude" }), lng = el("input", { value: p.lng, inputmode: "decimal", placeholder: "Longitude" });
   const savePos = async () => {
     const a = parseFloat(String(lat.value).replace(",", ".")), b = parseFloat(String(lng.value).replace(",", "."));
-    p.lat = isNaN(a) ? "" : a; p.lng = isNaN(b) ? "" : b; await savePole(p);
+    p.lat = isNaN(a) ? "" : a; p.lng = isNaN(b) ? "" : b; await savePole(p); if (host) refreshView();
   };
   lat.addEventListener("change", savePos); lng.addEventListener("change", savePos);
   app.append(el("div", { class: "card" },
@@ -448,14 +528,14 @@ async function viewPole(p) {
     el("div", { class: "grid", style: "margin-top:12px" },
       el("label", {}, "Code du candélabre", el("input", { value: p.code, onchange: async (e) => {
         const v = e.target.value.trim() || p.code; const dup = polesOf(c.id).find((x) => x.id !== p.id && x.code === v);
-        if (dup) toast(`⚠️ Le code ${v} existe déjà`); p.code = v; e.target.value = v; await savePole(p); $("#title").textContent = v;
+        if (dup) toast(`⚠️ Le code ${v} existe déjà`); p.code = v; e.target.value = v; await savePole(p); if (host) refreshView(); else $("#title").textContent = v;
       } })),
       el("div", { class: "full" }, el("label", {}, "Position GPS"),
         el("div", { class: "row", style: "margin-top:4px" }, lat, lng),
         el("div", { class: "btns" }, el("button", { type: "button", onclick: async () => {
           try {
             const pos = await withBusy(() => getPosFine(), "Recherche de la position…");
-            p.lat = pos.lat; p.lng = pos.lng; await savePole(p); lat.value = pos.lat; lng.value = pos.lng; toast(`📍 Position enregistrée (±${pos.acc} m)`);
+            p.lat = pos.lat; p.lng = pos.lng; await savePole(p); lat.value = pos.lat; lng.value = pos.lng; toast(`📍 Position enregistrée (±${pos.acc} m)`); if (host) refreshView();
           } catch (e) { toast("⚠️ " + e.message, 5000); }
         } }, "📍 Position actuelle"),
           hasPos(p) ? el("a", { href: `https://www.google.com/maps?q=${p.lat},${p.lng}`, target: "_blank", rel: "noopener" }, el("button", { type: "button" }, "🧭 Ouvrir dans Maps")) : null)))));
@@ -481,19 +561,25 @@ async function viewPole(p) {
     const thumbs = el("div", { class: "photos" }, ...s.photoIds.map((id) => byId.get(id)).filter(Boolean).map((ph) =>
       photoThumb(ph, `${p.code} · ${st.label} · ${frDate(ph.date)}${ph.auteur ? " · " + ph.auteur : ""}${ph.lat !== "" ? " · " + ph.lat + ", " + ph.lng : ""}`, async () => {
         if (!confirm("Supprimer cette photo ?")) return;
-        await deletePhoto(ph); await savePole(p); rerender();
+        await deletePhoto(ph); await savePole(p); refreshView();
       })));
+    const srcEl = el("div", { class: "agl-src" });
+    const showSrc = () => { // « source : QR code / OCR du texte / manuel » : se met à jour tout de suite
+      const chk = /ocr|incomplet|corrigé/.test(p.aglSrc || ""); srcEl.hidden = !(p.agl && p.aglSrc);
+      srcEl.className = "agl-src" + (chk ? " check" : ""); srcEl.textContent = `source : ${p.aglSrc || ""}${chk ? " · à vérifier" : ""}`;
+    };
+    showSrc();
     const aglBox = st.kind === "qr" ? el("div", { class: "qr-box" },
       el("label", {}, "N° AGL lu sur le QR code", el("input", { class: "agl", value: p.agl, placeholder: "AGL… (rempli automatiquement après la photo du QR)", autocapitalize: "characters", onchange: async (e) => {
-        p.agl = e.target.value.trim().toUpperCase(); e.target.value = p.agl; p.aglSrc = p.agl ? "saisie manuelle" : "";
+        p.agl = e.target.value.trim().toUpperCase(); e.target.value = p.agl; p.aglSrc = p.agl ? "manuel" : ""; showSrc();
         const dup = p.agl && polesOf(c.id).find((x) => x.id !== p.id && x.agl === p.agl); if (dup) toast(`⚠️ N° déjà attribué à ${dup.code}`);
         await savePole(p);
       } })),
-      p.agl && p.aglSrc ? el("div", { class: "agl-src" + (/ocr|incomplet|corrigé/.test(p.aglSrc) ? " check" : "") }, `source : ${p.aglSrc}${/ocr|incomplet|corrigé/.test(p.aglSrc) ? " · à vérifier" : ""}`) : null,
+      srcEl,
       el("div", { class: "btns" }, s.photoIds.length ? el("button", { type: "button", class: "small", onclick: async () => {
         const m = byId.get(s.photoIds[s.photoIds.length - 1]); const b = m && await getPhotoBlob(m, true).catch(() => null);
         if (!b) return toast("Photo non disponible sur ce téléphone");
-        await withBusy((set) => handleQr(p, c, b, set), "Lecture…"); rerender();
+        await withBusy((set) => handleQr(p, c, b, set), "Lecture…"); refreshView();
       } }, "🔳 Relire la dernière photo") : null),
       el("p", { class: "hint" }, "Prends le QR code en photo : le numéro est lu et inscrit ici (si le QR est illisible, le texte imprimé est lu par OCR). Tu peux aussi le corriger à la main.")) : null;
     const camera = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; addPhotos(p, c, st, f); } });
@@ -504,7 +590,7 @@ async function viewPole(p) {
       aglBox, thumbs,
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: () => camera.click() }, "📷 Prendre une photo"),
         el("button", { type: "button", class: "small", onclick: () => gallery.click() }, "🖼️ Galerie"), camera, gallery),
-      st.photoRequired === false ? el("label", { class: "check" }, el("input", { type: "checkbox", checked: !!s.checked, onchange: async (e) => { s.checked = e.target.checked; if (s.checked && !s.date) { s.date = nowIso(); s.auteur = getAuteur(); } await savePole(p); rerender(); } }), "Marquer comme réalisé") : null,
+      st.photoRequired === false ? el("label", { class: "check" }, el("input", { type: "checkbox", checked: !!s.checked, onchange: async (e) => { s.checked = e.target.checked; if (s.checked && !s.date) { s.date = nowIso(); s.auteur = getAuteur(); } await savePole(p); refreshView(); } }), "Marquer comme réalisé") : null,
       el("textarea", { placeholder: "Commentaire (facultatif)", value: s.comment || "", onchange: async (e) => { s.comment = e.target.value; await savePole(p); } }),
       s.date ? el("div", { class: "step-meta" }, `Dernière mise à jour : ${frDate(s.date)}${s.auteur ? " par " + s.auteur : ""}`) : null));
   });
@@ -521,7 +607,7 @@ async function viewPole(p) {
         for (const m of pmetas.filter((x) => x.poleId === p.id && !x.reserveId)) await deletePhoto(m);
         await DB.del("poles", p.id); hooks.remove("poles", p.id); poles = poles.filter((x) => x.id !== p.id);
       }, "Suppression…");
-      refreshOutbox(); toast("Candélabre supprimé"); go(`#/c/${c.id}/${lastTab[c.id] || "list"}`);
+      refreshOutbox(); toast("Candélabre supprimé"); if (panelHook) panelHook.close(); else go(`#/c/${c.id}/${lastTab[c.id] || "list"}`);
     } }, "🗑️ Supprimer ce candélabre"))));
 }
 
