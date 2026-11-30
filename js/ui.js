@@ -179,9 +179,10 @@ function filterPanel(c, onChange) {
     ...opts.map(([v, l]) => el("option", { value: v, selected: v === get() }, l))));
   const build = () => {
     const ps = polesOf(c.id), kids = [];
+    kids.push(el("div", { class: "btns" }, el("button", { type: "button", class: "small", onclick: () => { Object.assign(f, { q: "", status: "all", fields: {}, steps: {}, agl: "", pos: "", res: "" }); build(); onChange(); } }, "↺ Réinitialiser les filtres")));
     kids.push(el("input", { type: "search", placeholder: "Rechercher (code, AGL, modèle, autres champs)…", value: f.q, oninput: (e) => { f.q = e.target.value; onChange(); } }));
     kids.push(sel("État", [["all", "Tous"], ["0", "À faire"], ["1", "En cours"], ["2", "Terminés"]], () => f.status, (v) => { f.status = v; }));
-    const stepOpts = [["", "Peu importe"], ["done", "✅ validée"], ["todo", "⬜ non validée"]];
+    const stepOpts = [["", ""], ["done", "✅ validée"], ["todo", "❌ non validée"]];
     kids.push(el("div", { class: "filt-h" }, "Étapes"), el("div", { class: "filtgrid" }, ...c.etapes.map((st) => sel(st.label, stepOpts, () => f.steps[st.id] || "", (v) => { f.steps[st.id] = v; }))));
     const defs = fieldDefs(c).filter((d) => ps.some((p) => fieldVal(p, d.key)));
     if (defs.length) kids.push(el("div", { class: "filt-h" }, "Champs de la fiche"), el("div", { class: "filtgrid" }, ...defs.map((d) => {
@@ -191,8 +192,7 @@ function filterPanel(c, onChange) {
     kids.push(el("div", { class: "filt-h" }, "Autres"), el("div", { class: "filtgrid" },
       sel("N° AGL", [["", "Tous"], ["yes", "Renseigné"], ["no", "Manquant"]], () => f.agl, (v) => { f.agl = v; }),
       sel("Position GPS", [["", "Toutes"], ["yes", "Avec position"], ["no", "Sans position"]], () => f.pos, (v) => { f.pos = v; }),
-      sel("Réserves ouvertes", [["", "Peu importe"], ["yes", "Avec"], ["no", "Sans"]], () => f.res, (v) => { f.res = v; })));
-    kids.push(el("div", { class: "btns" }, el("button", { type: "button", class: "small", onclick: () => { Object.assign(f, { q: "", status: "all", fields: {}, steps: {}, agl: "", pos: "", res: "" }); build(); onChange(); } }, "↺ Réinitialiser les filtres")));
+      sel("Réserves ouvertes", [["", ""], ["yes", "Avec"], ["no", "Sans"]], () => f.res, (v) => { f.res = v; })));
     box.replaceChildren(...kids);
   };
   build(); return box;
