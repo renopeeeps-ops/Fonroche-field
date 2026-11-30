@@ -165,7 +165,7 @@ const refreshView = async () => { if (panelHook) await panelHook.refresh(); else
 
 function viewMap(c) {
   const app = $("#app");
-  let me = null, adding = false, draft = null, moving = false, movePos = null, full = false, selId = mapSel[c.id] && poleById(mapSel[c.id]) ? mapSel[c.id] : null, fitted = false;
+  let clustersOn = true, me = null, adding = false, draft = null, moving = false, movePos = null, full = false, selId = mapSel[c.id] && poleById(mapSel[c.id]) ? mapSel[c.id] : null, fitted = false;
   const legendCount = el("span", {});
   const legend = el("div", { class: "legend maplegend" },
     el("span", {}, el("i", { class: "dot s0" }), "À faire"), el("span", {}, el("i", { class: "dot s1" }), "En cours"), el("span", {}, el("i", { class: "dot s2" }), "Terminé"),
@@ -189,6 +189,11 @@ function viewMap(c) {
   });
   split.addEventListener("dblclick", () => { setW(0); try { localStorage.removeItem("sc-panel-w"); } catch {} if (map) map.invalidateSize(); });
   const btnAdd = el("button", { class: "primary", type: "button", onclick: () => setAdding(!adding) }, "＋ Point sur la carte");
+  try { clustersOn = localStorage.getItem("sc-clusters") !== "0"; } catch {}
+  const btnClu = el("button", { type: "button", class: clustersOn ? "on" : "", onclick: () => {
+    clustersOn = !clustersOn; try { localStorage.setItem("sc-clusters", clustersOn ? "1" : "0"); } catch {}
+    btnClu.classList.toggle("on", clustersOn); btnClu.textContent = clustersOn ? "🔵 Grappes : oui" : "⚪ Grappes : non"; draw();
+  } }, clustersOn ? "🔵 Grappes : oui" : "⚪ Grappes : non");
   const btnFull = el("button", { type: "button", onclick: () => setFull(!full) }, "⛶ Plein écran");
   const tools = el("div", { class: "maptools" }, btnAdd,
     el("button", { type: "button", onclick: async () => { // créer un candélabre à la position GPS
@@ -205,7 +210,7 @@ function viewMap(c) {
         if (me) me.remove(); me = L.circleMarker([pos.lat, pos.lng], { radius: 8, color: "#fff", weight: 3, fillColor: "#2563eb", fillOpacity: 1 }).addTo(map);
         map.setView([pos.lat, pos.lng], Math.max(map.getZoom(), 19));
       } catch (e) { toast("⚠️ " + e.message, 5000); }
-    } }, "📍 Ma position"), btnFull);
+    } }, "📍 Ma position"), btnClu, btnFull);
   mv.append(tools, el("div", { class: "mapbody" }, el("div", { class: "mapframe" }, mapEl, banner, moveBanner, legend), split, panel));
   app.append(mv);
 
@@ -247,7 +252,7 @@ function viewMap(c) {
   const cluster = L.markerClusterGroup({ maxClusterRadius: 40, spiderfyOnMaxZoom: true, zoomToBoundsOnClick: true, showCoverageOnHover: false, animate: false, animateAddingMarkers: false,
     iconCreateFunction: (cl) => { const n = cl.getChildCount(); return L.divIcon({ className: "", html: `<div class="clu">${n}</div>`, iconSize: [38, 38], iconAnchor: [19, 19] }); } }).addTo(map);
   /* Taille des points selon le zoom : plus on s'éloigne, plus ils sont petits (précision) */
-  const setScale = () => { const k = Math.max(0.3, Math.min(1.15, 1 - (19 - map.getZoom()) * 0.14)); mapEl.style.setProperty("--k", k.toFixed(2)); };
+  const setScale = () => { const z = map.getZoom(), k = Math.max(0.3, z >= 19 ? 0.9 - (z - 19) * 0.15 : 0.9 - (19 - z) * 0.12); mapEl.style.setProperty("--k", k.toFixed(2)); };
   map.on("zoomend", setScale); setScale();
 
   /* Points */
@@ -258,12 +263,12 @@ function viewMap(c) {
       const pr = progress(c, p), m = p.code.match(/(\d+)$/), short = m ? m[1].slice(-3) : p.code.slice(0, 3), nres = openReserves(reservesOfPole(p.id)).length, sel = p.id === selId;
       const mv0 = sel && moving, ll = mv0 && movePos ? [movePos.lat, movePos.lng] : [+p.lat, +p.lng];
       const mk = L.marker(ll, { draggable: !!mv0, zIndexOffset: sel ? 1000 : 0, icon: L.divIcon({ className: "", html: `<div class="pin s${pr.status}${nres ? " hasres" : ""}${sel ? " sel" : ""}">${short}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
-      mk.addTo(sel || mv0 ? layer : cluster).bindTooltip(`${p.code}${p.agl ? " · " + p.agl : ""}${p.modele ? " · " + p.modele : ""} — ${pr.pct} %${nres ? " · ⚠️ " + nres + " réserve(s)" : ""}`).on("click", () => { if (!adding && !moving) select(p.id); });
+      mk.addTo(sel || mv0 || !clustersOn ? layer : cluster).bindTooltip(`${p.code}${p.agl ? " · " + p.agl : ""}${p.modele ? " · " + p.modele : ""} — ${pr.pct} %${nres ? " · ⚠️ " + nres + " réserve(s)" : ""}`).on("click", () => { if (!adding && !moving) select(p.id); });
       if (mv0) mk.on("dragend", () => { movePos = mk.getLatLng(); });
       pts.push([+p.lat, +p.lng]);
     }
     for (const r of reservesOf(c.id).filter((x) => x.kind === "autre" && x.statut !== "validee" && hasPos(x))) {
-      L.marker([+r.lat, +r.lng], { icon: resIcon(r) }).addTo(cluster).bindTooltip(`${r.code} · ${r.titre} (${RES_STATUT[r.statut]})`).on("click", () => { if (!adding && !moving) { selId = null; mapSel[c.id] = null; draw(); openSub({ t: "res", id: r.id }); } });
+      L.marker([+r.lat, +r.lng], { icon: resIcon(r) }).addTo(clustersOn ? cluster : layer).bindTooltip(`${r.code} · ${r.titre} (${RES_STATUT[r.statut]})`).on("click", () => { if (!adding && !moving) { selId = null; mapSel[c.id] = null; draw(); openSub({ t: "res", id: r.id }); } });
       pts.push([+r.lat, +r.lng]);
     }
     if (pts.length && !fitted && !selId) { map.fitBounds(pts, { padding: [40, 40], maxZoom: 19 }); fitted = true; }
