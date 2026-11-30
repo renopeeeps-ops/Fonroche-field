@@ -24,6 +24,8 @@ const CONFIG = {
   /* Satellite IGN (Géoplateforme, gratuit, sans clé) : photos aériennes très détaillées, zoom possible jusqu'au niveau 21 */
   tilesSat: "https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg",
   satNativeZoom: 19, mapMaxZoom: 21,
+  /* Google Maps hybride (satellite + noms de rues) */
+  tilesGoogleHybrid: "https://mt{s}.google.com/vt/lyrs=y&hl=fr&x={x}&y={y}&z={z}",
 
   /* Google Drive : colle ici l'ID client OAuth (le même que l'appli Réception convient). Vide = désactivé. */
   googleClientId: "",

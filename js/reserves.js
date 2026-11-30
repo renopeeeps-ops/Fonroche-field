@@ -81,11 +81,12 @@ function viewReserves(c) {
 }
 
 /* =============================== NOUVELLE RÉSERVE =============================== */
-async function viewReserveNew(c, poleId, qLat, qLng) {
+async function viewReserveNew(c, poleId, qLat, qLng, host = null) {
   holdRender = true; // on ne rafraîchit pas ce formulaire pendant la saisie
   const back = poleId && poleId !== "-" && poleById(poleId) ? `#/p/${poleId}` : `#/c/${c.id}/reserves`;
-  setHeader("Nouvelle réserve", c.nom || "Chantier", back);
-  const app = $("#app");
+  if (!host) setHeader("Nouvelle réserve", c.nom || "Chantier", back);
+  const app = host || $("#app");
+  const goBack = () => { holdRender = false; if (host) host._nav.back(poleId); else go(back); };
   let kind = poleId === "-" ? "autre" : "candelabre"; const drafts = [];
   const sel = el("select", {}, el("option", { value: "" }, "— choisir le candélabre —"),
     ...polesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true })).map((p) => el("option", { value: p.id }, p.code + (p.agl ? " · " + p.agl : ""))));
@@ -144,8 +145,8 @@ async function viewReserveNew(c, poleId, qLat, qLng) {
         await saveReserve(r); reserves.push(r);
         for (const d of drafts) await storeReservePhoto(c, r, "constat", d.comp, d.pos, auteur);
       }, "Enregistrement…");
-      holdRender = false; toast(`Réserve ${r.code} enregistrée`); go(`#/r/${r.id}`); autoFlush();
-    } }, "✅ Enregistrer la réserve"), el("button", { type: "button", onclick: () => { holdRender = false; go(back); } }, "Annuler")));
+      holdRender = false; toast(`Réserve ${r.code} enregistrée`); if (host) host._nav.res(r.id); else go(`#/r/${r.id}`); autoFlush();
+    } }, "✅ Enregistrer la réserve"), el("button", { type: "button", onclick: goBack }, "Annuler")));
   if (qLat && qLng && !isNaN(+qLat) && !isNaN(+qLng)) { lat.value = qLat; lng.value = qLng; } // point touché sur la carte
   setKind(kind);
 }
@@ -154,18 +155,19 @@ async function viewReserveNew(c, poleId, qLat, qLng) {
 async function setStatut(r, statut, action) {
   const comment = prompt(`${action} — commentaire (facultatif) :`, "");
   if (comment === null) return;
-  askAuteur(); r.statut = statut; addHisto(r, action, comment.trim()); await saveReserve(r); toast(`Réserve ${r.code} : ${RES_LABEL[statut].toLowerCase()}`); rerender();
+  askAuteur(); r.statut = statut; addHisto(r, action, comment.trim()); await saveReserve(r); toast(`Réserve ${r.code} : ${RES_LABEL[statut].toLowerCase()}`); refreshView();
 }
-function viewReserve(r) {
-  const c = chantierById(r.chantierId), app = $("#app"), pole = r.kind === "candelabre" ? poleById(r.poleId) : null;
-  setHeader(r.code, `${resPlace(r)} · ${c.nom || "Chantier"}`, `#/c/${c.id}/reserves`);
+function viewReserve(r, host = null) {
+  const c = chantierById(r.chantierId), app = host || $("#app"), pole = r.kind === "candelabre" ? poleById(r.poleId) : null;
+  if (!host) setHeader(r.code, `${resPlace(r)} · ${c.nom || "Chantier"}`, `#/c/${c.id}/reserves`);
   const pos = resPos(r);
 
   /* Informations */
   const info = el("div", { class: "grid" });
   if (r.kind === "autre") info.append(el("label", { class: "full" }, "Intitulé du point", el("input", { value: r.titre, onchange: async (e) => { r.titre = e.target.value.trim(); await saveReserve(r); } })));
   else info.append(el("div", { class: "full" }, el("div", { class: "hint" }, "Lié au candélabre"), pole
-    ? el("a", { href: `#/p/${pole.id}` }, el("button", { type: "button" }, "🔗 " + pole.code + (pole.agl ? " · " + pole.agl : "")))
+    ? (host ? el("button", { type: "button", onclick: () => host._nav.back(pole.id) }, "🔗 " + pole.code + (pole.agl ? " · " + pole.agl : ""))
+      : el("a", { href: `#/p/${pole.id}` }, el("button", { type: "button" }, "🔗 " + pole.code + (pole.agl ? " · " + pole.agl : ""))))
     : el("p", { class: "hint" }, "(candélabre supprimé)")));
   info.append(
     el("label", {}, "Gravité", el("select", { onchange: async (e) => { r.gravite = e.target.value; await saveReserve(r); } },
@@ -204,7 +206,7 @@ function viewReserve(r) {
     const gal = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; addReservePhotos(r, c, phase, f); } });
     app.append(el("div", { class: "card" }, el("h2", {}, title),
       el("div", { class: "photos" }, ...ms.map((m) => photoThumb(m, `${r.code} · ${phase} · ${frDate(m.date)}${m.auteur ? " · " + m.auteur : ""}`, async () => {
-        if (!confirm("Supprimer cette photo ?")) return; await deletePhoto(m); rerender();
+        if (!confirm("Supprimer cette photo ?")) return; await deletePhoto(m); refreshView();
       }))),
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: () => cam.click() }, "📷 Prendre une photo"), el("button", { type: "button", class: "small", onclick: () => gal.click() }, "🖼️ Galerie"), cam, gal)));
   }
@@ -217,6 +219,6 @@ function viewReserve(r) {
     el("div", { class: "btns" }, el("button", { class: "danger", type: "button", onclick: async () => {
       if (!confirm(`Supprimer définitivement la réserve ${r.code} et ses photos ?`)) return;
       await withBusy(async () => { for (const m of metasOfReserve(r.id)) await deletePhoto(m); await DB.del("reserves", r.id); hooks.remove("reserves", r.id); reserves = reserves.filter((x) => x.id !== r.id); }, "Suppression…");
-      refreshOutbox(); toast("Réserve supprimée"); go(`#/c/${c.id}/reserves`);
+      refreshOutbox(); toast("Réserve supprimée"); if (host) host._nav.back(r.poleId); else go(`#/c/${c.id}/reserves`);
     } }, "🗑️ Supprimer la réserve"))));
 }

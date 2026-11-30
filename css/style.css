@@ -198,8 +198,8 @@ button.section-title.dd:hover{background:var(--orange-soft)}
 .mapview{display:flex;flex-direction:column;gap:6px}
 .mapview.full{position:fixed;inset:0;z-index:60;background:#fff;padding:calc(6px + env(safe-area-inset-top)) 8px calc(6px + env(safe-area-inset-bottom));height:auto!important}
 body.mapfull{overflow:hidden}
-.maptools{display:flex;flex-wrap:nowrap;gap:8px;overflow-x:auto;margin:0;padding:2px 0 4px;flex:0 0 auto;-webkit-overflow-scrolling:touch}
-.maptools button{white-space:nowrap;flex:0 0 auto}
+.maptools{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:2px 0 4px;flex:0 0 auto}
+.maptools button{white-space:nowrap;flex:1 1 auto;padding-left:10px;padding-right:10px}
 .maptools button.on{background:var(--navy);border-color:var(--navy);color:#fff}
 .mapbody{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}
 .mapframe{position:relative;flex:1;min-height:150px}
@@ -207,7 +207,12 @@ body.mapfull{overflow:hidden}
 #map.adding{cursor:crosshair}
 .mappanel{flex:0 0 50%;overflow-y:auto;background:#f6f7f9;border-radius:8px;box-shadow:var(--shadow);padding:0 10px 14px;-webkit-overflow-scrolling:touch}
 .panelhead{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:8px;background:#fff;margin:0 -10px 10px;padding:8px 10px;border-bottom:1px solid var(--line);font-size:1.05rem}
-@media (min-width:800px){.mapbody{flex-direction:row}.mappanel{flex:0 0 440px}}
+@media (min-width:800px){.mapbody{flex-direction:row}.mappanel{flex:0 0 clamp(460px,42%,680px)}}
+body.mapwide main{max-width:none;padding-left:8px;padding-right:8px}
+.layerctl{position:relative}.layerctl>a{display:flex!important;align-items:center;justify-content:center;width:34px;height:34px;background:#fff}
+.layermenu{position:absolute;right:0;top:38px;background:#fff;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.35);padding:4px;min-width:240px;z-index:1000}
+.layermenu button{display:block;width:100%;text-align:left;border:0;background:none;padding:10px;font-size:.9rem;border-radius:6px;min-height:0}
+.layermenu button.on{background:#eef;font-weight:700;color:var(--navy)}
 .maplegend{position:absolute;left:8px;bottom:26px;z-index:500;background:rgba(255,255,255,.92);padding:4px 8px;border-radius:6px;margin:0;font-size:.72rem;gap:8px}
 .addbanner{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:500;background:var(--navy);color:#fff;padding:6px 10px;border-radius:8px;display:flex;gap:8px;align-items:center;font-size:.8rem;width:max-content;max-width:92%}
 .pin.sel{transform:scale(1.4);box-shadow:0 0 0 4px var(--navy),0 0 0 9px rgba(21,0,88,.28);animation:selpulse 1.5s ease-in-out infinite}

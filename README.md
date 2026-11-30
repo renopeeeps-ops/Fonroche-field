@@ -97,3 +97,7 @@ Après une modification du code, change `VERSION` dans `sw.js` (`'v2'` → `'v3'
 
 ## Bibliothèques (copiées en local, aucun CDN)
 Leaflet (BSD-2), jsPDF (MIT), jsQR (Apache-2.0), Firebase JS SDK 10.14 (Apache-2.0). Fonds de carte : © OpenStreetMap ; photographies aériennes © IGN (Géoplateforme).
+
+
+### Fonds de carte
+Le bouton « calques » (en haut à droite de la carte) permet de choisir : Plan OpenStreetMap, Satellite IGN ou Google Maps hybride (satellite + noms de rues). Le choix est mémorisé. Les réserves se créent et se consultent directement dans le panneau de droite de la carte.
