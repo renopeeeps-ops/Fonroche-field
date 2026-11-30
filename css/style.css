@@ -207,7 +207,8 @@ body.mapfull{overflow:hidden}
 #map.adding{cursor:crosshair}
 .mappanel{flex:0 0 50%;overflow-y:auto;background:#f6f7f9;border-radius:8px;box-shadow:var(--shadow);padding:0 10px 14px;-webkit-overflow-scrolling:touch}
 .panelhead{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:8px;background:#fff;margin:0 -10px 10px;padding:8px 10px;border-bottom:1px solid var(--line);font-size:1.05rem}
-@media (min-width:800px){.mapbody{flex-direction:row}.mappanel{flex:0 0 clamp(460px,42%,680px)}}
+.split{display:none}
+@media (min-width:800px){.mapbody{flex-direction:row}.mappanel{flex:0 0 clamp(340px,30%,440px)}.split:not([hidden]){display:block}.split{flex:0 0 8px;cursor:col-resize;border-radius:4px;background:var(--line);touch-action:none;margin:0 -2px}.split:hover{background:var(--orange)}}
 body.mapwide main{max-width:none;padding-left:8px;padding-right:8px}
 .layerctl{position:relative}.layerctl>a{display:flex!important;align-items:center;justify-content:center;width:34px;height:34px;background:#fff}
 .layermenu{position:absolute;right:0;top:38px;background:#fff;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.35);padding:4px;min-width:240px;z-index:1000}
@@ -215,8 +216,14 @@ body.mapwide main{max-width:none;padding-left:8px;padding-right:8px}
 .layermenu button.on{background:#eef;font-weight:700;color:var(--navy)}
 .maplegend{position:absolute;left:8px;bottom:26px;z-index:500;background:rgba(255,255,255,.92);padding:4px 8px;border-radius:6px;margin:0;font-size:.72rem;gap:8px}
 .addbanner{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:500;background:var(--navy);color:#fff;padding:6px 10px;border-radius:8px;display:flex;gap:8px;align-items:center;font-size:.8rem;width:max-content;max-width:92%}
-.pin.sel{transform:scale(1.4);box-shadow:0 0 0 4px var(--navy),0 0 0 9px rgba(21,0,88,.28);animation:selpulse 1.5s ease-in-out infinite}
+.pin.sel{transform:scale(calc(var(--k,1)*1.4));box-shadow:0 0 0 4px var(--navy),0 0 0 9px rgba(21,0,88,.28);animation:selpulse 1.5s ease-in-out infinite}
 @keyframes selpulse{50%{box-shadow:0 0 0 4px var(--navy),0 0 0 14px rgba(21,0,88,.08)}}
 .pin.draft{background:var(--navy);font-size:1.3rem;line-height:1}
 .pop{min-width:210px}.pop label{margin:6px 0}.pop .btns{margin-top:8px}
 .addbanner{pointer-events:none}.addbanner button{pointer-events:auto}
+
+
+/* Points : taille liée au zoom (--k posé sur #map) ; grappes */
+#map .pin,#map .rpin{transform:scale(var(--k,1))}
+#map .pin.sel{transform:scale(calc(var(--k,1)*1.4))}
+.clu{width:38px;height:38px;border-radius:50%;background:var(--navy);color:#fff;border:3px solid var(--orange);box-shadow:0 0 0 4px rgba(21,0,88,.25),0 1px 5px rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:.85rem}

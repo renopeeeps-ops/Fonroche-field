@@ -177,6 +177,17 @@ function viewMap(c) {
   const mapEl = el("div", { id: "map" });
   const panel = el("div", { class: "mappanel", hidden: true });
   const mv = el("div", { class: "mapview" });
+  /* Poignée pour régler la largeur du panneau (glisser ; double-clic = taille d'origine) */
+  const split = el("div", { class: "split", title: "Glisse pour changer la largeur · double-clic : taille d’origine" });
+  const setW = (w) => { if (w) panel.style.flexBasis = Math.max(280, Math.min(w, window.innerWidth - 260)) + "px"; else panel.style.flexBasis = ""; };
+  try { setW(+localStorage.getItem("sc-panel-w") || 0); } catch {}
+  split.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); split.setPointerCapture(e.pointerId);
+    const move = (ev) => { setW(window.innerWidth - ev.clientX - 8); if (map) map.invalidateSize(); };
+    const up = () => { split.removeEventListener("pointermove", move); split.removeEventListener("pointerup", up); try { localStorage.setItem("sc-panel-w", String(parseInt(panel.style.flexBasis) || 0)); } catch {} };
+    split.addEventListener("pointermove", move); split.addEventListener("pointerup", up);
+  });
+  split.addEventListener("dblclick", () => { setW(0); try { localStorage.removeItem("sc-panel-w"); } catch {} if (map) map.invalidateSize(); });
   const btnAdd = el("button", { class: "primary", type: "button", onclick: () => setAdding(!adding) }, "＋ Point sur la carte");
   const btnFull = el("button", { type: "button", onclick: () => setFull(!full) }, "⛶ Plein écran");
   const tools = el("div", { class: "maptools" }, btnAdd,
@@ -195,7 +206,7 @@ function viewMap(c) {
         map.setView([pos.lat, pos.lng], Math.max(map.getZoom(), 19));
       } catch (e) { toast("⚠️ " + e.message, 5000); }
     } }, "📍 Ma position"), btnFull);
-  mv.append(tools, el("div", { class: "mapbody" }, el("div", { class: "mapframe" }, mapEl, banner, moveBanner, legend), panel));
+  mv.append(tools, el("div", { class: "mapbody" }, el("div", { class: "mapframe" }, mapEl, banner, moveBanner, legend), split, panel));
   app.append(mv);
 
   /* Taille : la carte occupe tout l'écran restant (ou tout l'écran en plein écran) */
@@ -232,22 +243,27 @@ function viewMap(c) {
     box.append(btn, menu); return box;
   } });
   setBase(curBase); new LayerCtl().addTo(map);
-  const layer = L.layerGroup().addTo(map);
+  const layer = L.layerGroup().addTo(map);   // point sélectionné / en déplacement, toujours visible seul
+  const cluster = L.markerClusterGroup({ maxClusterRadius: 48, disableClusteringAtZoom: 19, spiderfyOnMaxZoom: false, showCoverageOnHover: false, animate: false, animateAddingMarkers: false,
+    iconCreateFunction: (cl) => { const n = cl.getChildCount(); return L.divIcon({ className: "", html: `<div class="clu">${n}</div>`, iconSize: [38, 38], iconAnchor: [19, 19] }); } }).addTo(map);
+  /* Taille des points selon le zoom : plus on s'éloigne, plus ils sont petits (précision) */
+  const setScale = () => { const k = Math.max(0.3, Math.min(1.15, 1 - (19 - map.getZoom()) * 0.14)); mapEl.style.setProperty("--k", k.toFixed(2)); };
+  map.on("zoomend", setScale); setScale();
 
   /* Points */
   const draw = () => { // (re)dessine les points : aussi quand un collègue modifie quelque chose
-    layer.clearLayers();
+    layer.clearLayers(); cluster.clearLayers();
     const ps = polesOf(c.id), wp = ps.filter(hasPos), pts = [];
     for (const p of wp) {
       const pr = progress(c, p), m = p.code.match(/(\d+)$/), short = m ? m[1].slice(-3) : p.code.slice(0, 3), nres = openReserves(reservesOfPole(p.id)).length, sel = p.id === selId;
       const mv0 = sel && moving, ll = mv0 && movePos ? [movePos.lat, movePos.lng] : [+p.lat, +p.lng];
       const mk = L.marker(ll, { draggable: !!mv0, zIndexOffset: sel ? 1000 : 0, icon: L.divIcon({ className: "", html: `<div class="pin s${pr.status}${nres ? " hasres" : ""}${sel ? " sel" : ""}">${short}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
-      mk.addTo(layer).bindTooltip(`${p.code}${p.agl ? " · " + p.agl : ""}${p.modele ? " · " + p.modele : ""} — ${pr.pct} %${nres ? " · ⚠️ " + nres + " réserve(s)" : ""}`).on("click", () => { if (!adding && !moving) select(p.id); });
+      mk.addTo(sel || mv0 ? layer : cluster).bindTooltip(`${p.code}${p.agl ? " · " + p.agl : ""}${p.modele ? " · " + p.modele : ""} — ${pr.pct} %${nres ? " · ⚠️ " + nres + " réserve(s)" : ""}`).on("click", () => { if (!adding && !moving) select(p.id); });
       if (mv0) mk.on("dragend", () => { movePos = mk.getLatLng(); });
       pts.push([+p.lat, +p.lng]);
     }
     for (const r of reservesOf(c.id).filter((x) => x.kind === "autre" && x.statut !== "validee" && hasPos(x))) {
-      L.marker([+r.lat, +r.lng], { icon: resIcon(r) }).addTo(layer).bindTooltip(`${r.code} · ${r.titre} (${RES_STATUT[r.statut]})`).on("click", () => { if (!adding && !moving) { selId = null; mapSel[c.id] = null; draw(); openSub({ t: "res", id: r.id }); } });
+      L.marker([+r.lat, +r.lng], { icon: resIcon(r) }).addTo(cluster).bindTooltip(`${r.code} · ${r.titre} (${RES_STATUT[r.statut]})`).on("click", () => { if (!adding && !moving) { selId = null; mapSel[c.id] = null; draw(); openSub({ t: "res", id: r.id }); } });
       pts.push([+r.lat, +r.lng]);
     }
     if (pts.length && !fitted && !selId) { map.fitBounds(pts, { padding: [40, 40], maxZoom: 19 }); fitted = true; }
@@ -258,14 +274,14 @@ function viewMap(c) {
   async function renderPanel(keepScroll) {
     if (panelSub && panelSub.t === "res" && !reserveById(panelSub.id)) panelSub = null;
     const p = selId && poleById(selId);
-    if (!p && !panelSub) { selId = null; mapSel[c.id] = null; panel.hidden = true; panelHook = null; holdRender = false; fit(); return; }
+    if (!p && !panelSub) { selId = null; mapSel[c.id] = null; panel.hidden = true; split.hidden = true; panelHook = null; holdRender = false; fit(); return; }
     const st = panel.scrollTop, wasHidden = panel.hidden, bodyEl = el("div", { class: "panelbody" });
     bodyEl._nav = {
       back: (pid) => { panelSub = null; holdRender = false; if (pid && pid !== "-" && poleById(pid)) select(pid); else select(null); },
       res: (id) => openSub({ t: "res", id }),
       rnew: (pid) => openSub({ t: "rnew", poleId: pid }),
     };
-    panel.hidden = false;
+    panel.hidden = false; split.hidden = false;
     panelHook = { refresh: async () => { draw(); await renderPanel(true); }, close: () => { panelSub = null; select(null); } };
     if (panelSub) {
       const sp = panelSub.t === "res" ? reserveById(panelSub.id) : null;
@@ -290,7 +306,7 @@ function viewMap(c) {
   async function openSub(sub) { if (moving) endMove(false); panelSub = sub; await renderPanel(false); }
   async function select(id) {
     panelSub = null; holdRender = false; selId = id; mapSel[c.id] = id; draw(); await renderPanel(false);
-    const p = id && poleById(id); if (p && hasPos(p)) setTimeout(() => map && map.setView([+p.lat, +p.lng], Math.max(map.getZoom(), 17), { animate: true }), 60);
+    const p = id && poleById(id); if (p && hasPos(p)) setTimeout(() => map && map.setView([+p.lat, +p.lng], Math.max(map.getZoom(), 18), { animate: true }), 60);
   }
 
   /* Déplacer un candélabre existant : on fait glisser le point (ou on touche la carte), puis on valide */
