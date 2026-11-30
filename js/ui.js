@@ -244,7 +244,7 @@ function viewMap(c) {
   } });
   setBase(curBase); new LayerCtl().addTo(map);
   const layer = L.layerGroup().addTo(map);   // point sélectionné / en déplacement, toujours visible seul
-  const cluster = L.markerClusterGroup({ maxClusterRadius: 48, disableClusteringAtZoom: 19, spiderfyOnMaxZoom: false, showCoverageOnHover: false, animate: false, animateAddingMarkers: false,
+  const cluster = L.markerClusterGroup({ maxClusterRadius: 40, spiderfyOnMaxZoom: true, zoomToBoundsOnClick: true, showCoverageOnHover: false, animate: false, animateAddingMarkers: false,
     iconCreateFunction: (cl) => { const n = cl.getChildCount(); return L.divIcon({ className: "", html: `<div class="clu">${n}</div>`, iconSize: [38, 38], iconAnchor: [19, 19] }); } }).addTo(map);
   /* Taille des points selon le zoom : plus on s'éloigne, plus ils sont petits (précision) */
   const setScale = () => { const k = Math.max(0.3, Math.min(1.15, 1 - (19 - map.getZoom()) * 0.14)); mapEl.style.setProperty("--k", k.toFixed(2)); };
