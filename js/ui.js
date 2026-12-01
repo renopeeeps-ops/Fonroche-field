@@ -169,7 +169,7 @@ function poleMatches(c, p, f, pr) {
   const q = f.q.trim().toLowerCase();
   if (q && !(p.code + " " + p.agl + " " + (p.gwId || "") + " " + fieldDefs(c).map((d) => fieldVal(p, d.key)).join(" ")).toLowerCase().includes(q)) return false;
   for (const [k, v] of Object.entries(f.fields)) if (v && fieldVal(p, k) !== v) return false;
-  for (const st of c.etapes) { const v = f.steps[st.id]; if (v && (v === "done") !== !!stepDone(p, st)) return false; }
+  for (const st of allSteps(c)) { const v = f.steps[st.id]; if (v && (st.kind === "gw" && !p.gw || (v === "done") !== !!stepDone(p, st))) return false; }
   if (f.agl && (f.agl === "yes") !== !!p.agl) return false;
   if (f.gw && (f.gw === "yes") !== !!p.gw) return false;
   if (f.gwid && (f.gwid === "yes") !== !!p.gwId) return false;
@@ -187,7 +187,7 @@ function filterPanel(c, onChange) {
     kids.push(el("input", { type: "search", placeholder: "Rechercher (code, AGL, modèle, autres champs)…", value: f.q, oninput: (e) => { f.q = e.target.value; onChange(); } }));
     kids.push(sel("État", [["all", "Tous"], ["0", "À faire"], ["1", "En cours"], ["2", "Terminés"]], () => f.status, (v) => { f.status = v; }));
     const stepOpts = [["", ""], ["done", "✅ validée"], ["todo", "❌ non validée"]];
-    kids.push(el("div", { class: "filt-h" }, "Étapes"), el("div", { class: "filtgrid" }, ...c.etapes.map((st) => sel(st.label, stepOpts, () => f.steps[st.id] || "", (v) => { f.steps[st.id] = v; }))));
+    kids.push(el("div", { class: "filt-h" }, "Étapes"), el("div", { class: "filtgrid" }, ...allSteps(c).map((st) => sel(st.kind === "gw" ? "📡 " + st.label : st.label, stepOpts, () => f.steps[st.id] || "", (v) => { f.steps[st.id] = v; }))));
     const defs = fieldDefs(c).filter((d) => ps.some((p) => fieldVal(p, d.key)));
     if (defs.length) kids.push(el("div", { class: "filt-h" }, "Champs de la fiche"), el("div", { class: "filtgrid" }, ...defs.map((d) => {
       const vals = [...new Set(ps.map((p) => fieldVal(p, d.key)).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), "fr", { numeric: true }));
@@ -691,7 +691,7 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
   /* Gateway : seul l'administrateur désigne les candélabres qui recevront une GW */
   if (isAdmin()) app.append(el("div", { class: "card gwcard" }, el("label", { class: "check" }, el("input", { type: "checkbox", checked: !!p.gw, onchange: async (e) => {
     p.gw = e.target.checked; await savePole(p); toast(p.gw ? "📡 Gateway prévue sur ce candélabre" : "Gateway retirée de ce candélabre"); if (host) refreshView(); else rerender();
-  } }), el("b", {}, "📡 Une gateway (GW) est à poser sur ce candélabre")), el("p", { class: "hint" }, "Réservé à l’administrateur. Une étape « Gateway » apparaît alors dans la fiche, et le point devient une antenne sur la carte.")));
+  } }), el("b", {}, "📡 Une gateway (GW) est à poser sur ce candélabre")), el("p", { class: "hint" }, "Réservé à l’administrateur. Une étape « Gateway » (entre le QR code et la Réception) apparaît alors dans la fiche, et une antenne s’ajoute au point sur la carte.")));
   else if (p.gw) app.append(el("div", { class: "card gwcard" }, el("b", {}, "📡 Une gateway (GW) est à poser sur ce candélabre")));
 
   /* Étapes */
@@ -728,7 +728,7 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
     const camera = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; addPhotos(p, c, st, f); } });
     const gallery = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; addPhotos(p, c, st, f); } });
     stepsBox.append(el("div", { class: "step" + (done ? " done" : "") },
-      el("div", { class: "step-head" }, el("div", {}, el("b", {}, isGw ? `📡 ${st.label}` : `${i + 1}. ${st.label}`), el("div", { class: "step-hint" }, (st.hint || "") + (st.photoRequired === false ? " (photo facultative)" : ""))),
+      el("div", { class: "step-head" }, el("div", {}, el("b", {}, isGw ? `${i + 1}. 📡 ${st.label}` : `${i + 1}. ${st.label}`), el("div", { class: "step-hint" }, (st.hint || "") + (st.photoRequired === false ? " (photo facultative)" : ""))),
         el("span", { class: `badge s${done ? 2 : 0}` }, done ? "✓ Réalisé" : "À faire")),
       aglBox, thumbs,
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: () => camera.click() }, "📷 Prendre une photo"),

@@ -9,12 +9,12 @@ const photoBlob = (ph) => new Blob([ph.buf], { type: ph.type || "image/jpeg" });
 function buildCsv(c) {
   const esc = (v) => { v = v == null ? "" : String(v); return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   const head = ["Chantier", "Commune", "Client", "Poseur", "Candélabre", "N° AGL", "Source AGL", "Gateway prévue", "N° GW (EUI)", "Source GW", ...fieldDefs(c).map((f) => f.label), "Latitude", "Longitude", "Avancement (%)", "Statut",
-    ...c.etapes.flatMap((st) => [`${st.label} - date`, `${st.label} - photos`]), "Réserves ouvertes", "Réserves (total)", "Notes"];
+    ...allSteps(c).flatMap((st) => [`${st.label} - date`, `${st.label} - photos`]), "Réserves ouvertes", "Réserves (total)", "Notes"];
   const rows = [head];
   for (const p of polesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))) {
     const pr = progress(c, p);
     rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.agl, p.agl ? p.aglSrc || "" : "", p.gw ? "Oui" : "Non", p.gwId || "", p.gwId ? p.gwSrc || "" : "", ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
-      ...c.etapes.flatMap((st) => { const s = p.steps[st.id]; return [s && s.date ? frDate(s.date) : "", s ? s.photoIds.length : 0]; }),
+      ...allSteps(c).flatMap((st) => { if (st.kind === "gw" && !p.gw) return ["", ""]; const s = p.steps[st.id]; return [s && s.date ? frDate(s.date) : "", s ? s.photoIds.length : 0]; }),
       reservesOfPole(p.id).filter(isOpenRes).length, reservesOfPole(p.id).length, p.notes]);
   }
   return "﻿" + rows.map((r) => r.map(esc).join(";")).join("\r\n");
@@ -62,7 +62,7 @@ function buildJson(c) {
     candelabres: polesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true })).map((p) => {
       const pr = progress(c, p);
       return { id: p.id, code: p.code, numero_agl: p.agl, source_agl: p.agl ? p.aglSrc || "" : "", gateway_prevue: !!p.gw, numero_gw: p.gwId || "", source_gw: p.gwId ? p.gwSrc || "" : "", modele: p.modele || "", champs: Object.fromEntries((c.champs || []).map((f) => [f.label, fieldVal(p, f.key)])), latitude: p.lat, longitude: p.lng, avancement_pct: pr.pct, statut: STATUS[pr.status], notes: p.notes,
-        etapes: c.etapes.map((e) => { const s = p.steps[e.id]; return { etape: e.label, realisee: stepDone(p, e), date: s && s.date || "", auteur: s && s.auteur || "", commentaire: s && s.comment || "",
+        etapes: stepsOf(c, p).map((e) => { const s = p.steps[e.id]; return { etape: e.label, realisee: stepDone(p, e), date: s && s.date || "", auteur: s && s.auteur || "", commentaire: s && s.comment || "",
           photos: pmetas.filter((m) => m.poleId === p.id && m.stepId === e.id && !m.reserveId).sort(byDate).map(photo) }; }),
         reserves: reservesOfPole(p.id).map((r) => r.code) };
     }),

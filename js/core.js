@@ -203,16 +203,21 @@ function nextCode(cid, prefix = CONFIG.codePrefix) {
 
 /* ---------- Avancement ---------- */
 function stepState(p, id) { return (p.steps[id] = p.steps[id] || { checked: false, comment: "", photoIds: [], date: "", auteur: "" }); }
-/* Gateway (GW) : « étape » supplémentaire, présente seulement sur les candélabres où l'administrateur a prévu une GW ; elle ne compte pas dans l'avancement */
+/* Gateway (GW) : « étape » supplémentaire, présente seulement sur les candélabres où l'administrateur a prévu une GW ; elle compte dans l'avancement, placée juste après l'étape QR code (avant la Réception) */
 const GW_STEP = { id: "gw", label: "Gateway (GW)", hint: "Photo de l’étiquette de la gateway : son QR code (EUI) est lu automatiquement", photoRequired: true, kind: "gw" };
 const isAdmin = () => { try { return localStorage.getItem("sc-admin") === "1"; } catch { return false; } };
-const stepsOf = (c, p) => (p && p.gw ? [...c.etapes, GW_STEP] : c.etapes);
+const stepsOf = (c, p) => {
+  if (!(p && p.gw)) return c.etapes;
+  let i = c.etapes.findIndex((s) => s.kind === "qr"); i = i >= 0 ? i + 1 : Math.max(0, c.etapes.length - 1);
+  return [...c.etapes.slice(0, i), GW_STEP, ...c.etapes.slice(i)];
+};
+const allSteps = (c) => stepsOf(c, { gw: true }); // toutes les étapes possibles, GW comprise (filtres, exports)
 function stepDone(p, st) {
   const s = p.steps[st.id];
   return !!s && (s.photoIds.length > 0 || (!st.photoRequired && s.checked));
 }
 function progress(c, p) {
-  const T = c.etapes.length, D = c.etapes.filter((st) => stepDone(p, st)).length;
+  const L = stepsOf(c, p), T = L.length, D = L.filter((st) => stepDone(p, st)).length;
   return { T, D, pct: T ? Math.round((D * 100) / T) : 0, status: D === 0 ? 0 : D === T && T > 0 ? 2 : 1 };
 }
 const STATUS = ["À faire", "En cours", "Terminé"];
