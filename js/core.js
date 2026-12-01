@@ -16,6 +16,7 @@ const CONFIG = {
     { label: "Réception",      hint: "Installation terminée (photo facultative)",         photoRequired: false },
   ],
   codePrefix: "PC-",          // préfixe des candélabres créés en série
+  adminPin: "", // code demandé pour passer en mode administrateur (laisser vide = pas de code)
   aglPattern: /AGL[A-Z0-9\-_.]*/i, // forme du numéro à extraire du QR code
   photoMaxPx: 1600,           // taille max des photos conservées (côté le plus long)
   photoQualite: 0.8,          // qualité JPEG
@@ -189,7 +190,7 @@ function newChantier() {
   };
 }
 function newPole(chantierId, code) {
-  return { id: uid(), chantierId, code, agl: "", modele: "", extra: {}, lat: "", lng: "", notes: "", steps: {}, created: Date.now(), updated: Date.now() };
+  return { id: uid(), chantierId, code, agl: "", gw: false, gwId: "", gwSrc: "", modele: "", extra: {}, lat: "", lng: "", notes: "", steps: {}, created: Date.now(), updated: Date.now() };
 }
 function nextCode(cid, prefix = CONFIG.codePrefix) {
   let max = 0, width = 3;
@@ -202,6 +203,10 @@ function nextCode(cid, prefix = CONFIG.codePrefix) {
 
 /* ---------- Avancement ---------- */
 function stepState(p, id) { return (p.steps[id] = p.steps[id] || { checked: false, comment: "", photoIds: [], date: "", auteur: "" }); }
+/* Gateway (GW) : « étape » supplémentaire, présente seulement sur les candélabres où l'administrateur a prévu une GW ; elle ne compte pas dans l'avancement */
+const GW_STEP = { id: "gw", label: "Gateway (GW)", hint: "Photo de l’étiquette de la gateway : son QR code (EUI) est lu automatiquement", photoRequired: true, kind: "gw" };
+const isAdmin = () => { try { return localStorage.getItem("sc-admin") === "1"; } catch { return false; } };
+const stepsOf = (c, p) => (p && p.gw ? [...c.etapes, GW_STEP] : c.etapes);
 function stepDone(p, st) {
   const s = p.steps[st.id];
   return !!s && (s.photoIds.length > 0 || (!st.photoRequired && s.checked));

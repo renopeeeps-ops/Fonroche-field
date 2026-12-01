@@ -31,6 +31,26 @@ function parseAgl(text, strict = true) {
 }
 const extractAgl = (text) => parseAgl(text, true).code;
 
+/* Gateway : le QR de l'étiquette contient l'EUI (16 caractères hexadécimaux, ex. 7076FF0091010014) et ne commence pas par AGL */
+const HEXFIX = { O: "0", Q: "0", I: "1", L: "1", S: "5", Z: "2" };
+const stripLetters = (t) => t.replace(/^[A-Z]{3}[\s\-_:]*(?=\d)/, ""); // « ABC12345 » → « 12345 » : on garde les chiffres, sans les 3 lettres devant
+function extractGwEx(text, strict) {
+  const raw = String(text || "").trim(); if (!raw) return { code: "", status: "NON TROUVÉ" };
+  const up = raw.toUpperCase();
+  const squash = (t) => t.replace(/[\s:\-_.]/g, "");
+  let m = squash(up).match(/^[0-9A-F]{16}$/) || up.match(/EUI\W{0,3}([0-9A-F]{16})/) || squash(up).match(/(?:^|[^0-9A-F])([0-9A-F]{16})(?:[^0-9A-F]|$)/);
+  if (m) return { code: m[1] || m[0], status: "OK" };
+  if (strict) return raw.length <= 64 && !/\s{2,}/.test(raw) ? { code: stripLetters(raw.toUpperCase()), status: "LU" } : { code: "", status: "NON TROUVÉ" };
+  // OCR : on cherche 16 caractères après « EUI », en corrigeant O/I/S… ; puis n'importe quelle suite de 16
+  const lines = up.split(/\r?\n/), tail = lines.join(" ");
+  for (const cand of [tail.slice(Math.max(0, tail.indexOf("EUI"))), tail]) {
+    const fixed = cand.replace(/[^A-Z0-9]/g, "");
+    const mm = fixed.match(/EUI([0-9A-FOQILSZ]{16})/) || (cand === tail ? fixed.match(/([0-9A-F]{16})/) : null);
+    if (mm) return { code: mm[1].replace(/[OQILSZ]/g, (ch) => HEXFIX[ch]), status: "OCR" };
+  }
+  return { code: "", status: "NON TROUVÉ" };
+}
+
 /* ---------- Image → canvas ---------- */
 const tick = () => new Promise((r) => setTimeout(r, 0)); // laisse l'écran respirer entre deux essais
 async function toCanvas(file, maxPx) {
@@ -78,30 +98,41 @@ function adaptive(g, w, h) { // seuil local (moyenne du voisinage) : ombres et r
   return o;
 }
 let zbarOk = null;
-async function zbarDecode(id) {
-  if (zbarOk === false || !window.zbarWasm) return null;
-  try { const r = await zbarWasm.scanImageData(id); zbarOk = true; const q = r.find((x) => /QR/i.test(x.typeName || "")) || r[0]; return q ? q.decode() : null; }
-  catch (e) { zbarOk = false; console.warn("ZBar indisponible", e); return null; }
+async function zbarDecode(id) { // liste de tous les codes lus (QR et DataMatrix), le QR en premier
+  if (zbarOk === false || !window.zbarWasm) return [];
+  try { const r = await zbarWasm.scanImageData(id); zbarOk = true; return [...r].sort((a, b) => (/QR/i.test(b.typeName || "") ? 1 : 0) - (/QR/i.test(a.typeName || "") ? 1 : 0)).map((x) => x.decode()).filter(Boolean); }
+  catch (e) { zbarOk = false; console.warn("ZBar indisponible", e); return []; }
 }
-function jsqrData(id) { const r = jsQR(id.data, id.width, id.height, { inversionAttempts: "attemptBoth" }); return r && r.data ? r.data : null; }
-async function decodeCanvas(cv) { // essaie ZBar puis jsQR sur chaque variante ; retourne le texte du premier qui lit
+function jsqrData(id) { const r = jsQR(id.data, id.width, id.height, { inversionAttempts: "attemptBoth" }); return r && r.data ? [r.data] : []; }
+/* ctx.accept : le texte lu est-il celui qu'on cherche ? (sur une étiquette à plusieurs codes) ; ctx.fallback : premier code lu mais non reconnu */
+async function decodeCanvas(cv, ctx) {
   const x = cv.getContext("2d", { willReadFrequently: true }), id = x.getImageData(0, 0, cv.width, cv.height), w = cv.width, h = cv.height;
-  let r = (await zbarDecode(id)) || jsqrData(id); if (r) return r;
+  const test = (list) => { for (const t of list) { if (!ctx.accept || ctx.accept(t)) return t; if (!ctx.fallback) ctx.fallback = t; } return null; };
+  const both = async (im) => test(await zbarDecode(im)) || test(jsqrData(im));
+  let r = await both(id); if (r) return r;
   const g = grayOf(id);
   const variants = [() => fromGray(stretch(g), w, h), () => new ImageData(otsu(id), w, h), () => fromGray(adaptive(stretch(g), w, h), w, h)];
-  for (const mk of variants) { await tick(); const v = mk(); r = (await zbarDecode(v)) || jsqrData(v); if (r) return r; }
+  for (const mk of variants) { await tick(); r = await both(mk()); if (r) return r; }
   return null;
 }
 
 /* ---------- Lecture du QR code ---------- */
-async function readQr(file, budgetMs = 7000) {
+async function readQr(file, budgetMs = 7000, accept = null) {
+  const ctx = { accept, fallback: null };
+  const r = await readQrCtx(file, budgetMs, ctx);
+  return r || ctx.fallback || null;
+}
+async function readQrCtx(file, budgetMs, ctx) {
   const base = await toCanvas(file, 3200), t0 = Date.now(), over = () => Date.now() - t0 > budgetMs;
   if ("BarcodeDetector" in window) { // détecteur natif (Chrome / Android) : le plus robuste quand il existe
-    try { const r = await new BarcodeDetector({ formats: ["qr_code"] }).detect(render(base, 0, 1)); if (r.length && r[0].rawValue) return r[0].rawValue; } catch {}
+    try {
+      const r = await new BarcodeDetector({ formats: ["qr_code", "data_matrix"] }).detect(render(base, 0, 1)), l = r.map((x) => x.rawValue).filter(Boolean);
+      const hit = l.find((t) => !ctx.accept || ctx.accept(t)); if (hit) return hit; if (l.length && !ctx.fallback) ctx.fallback = l[0];
+    } catch {}
   }
   const m = Math.max(base.width, base.height);
   const scales = m > 2400 ? [0.5, 1, 0.25] : m < 1000 ? [1, 2] : [1, 0.5, 1.5];
-  const tryCanvas = async (cv) => { await tick(); return decodeCanvas(cv); };
+  const tryCanvas = async (cv) => { await tick(); return decodeCanvas(cv, ctx); };
   for (const s of scales) { if (over()) return null; const r = await tryCanvas(render(base, 0, s)); if (r) return r; }       // 1. image entière
   for (const n of [2, 3]) {                                                                                                // 2. découpée en morceaux : QR petit dans une grande photo
     const tw = base.width / n, th = base.height / n, ov = 0.25;
@@ -129,13 +160,13 @@ function getOcr() {
     return (ocrWorker = w);
   })().catch((e) => { ocrLoading = null; throw e; }));
 }
-async function ocrText(file, budgetMs = 40000) {
+async function ocrText(file, budgetMs = 40000, found = (t) => extractAglEx(t, false).code) {
   const w = await getOcr(), base = await toCanvas(file, 1800), t0 = Date.now(); let best = "";
   for (const a of [0, 90, 270, 180]) {
     if (Date.now() - t0 > budgetMs) break;
     const { data } = await w.recognize(render(base, a, 1));
     const t = (data.text || "").trim(); if (t && !best) best = t;
-    if (extractAglEx(t, false).code) return t;
+    if (found(t)) return t;
   }
   return best;
 }

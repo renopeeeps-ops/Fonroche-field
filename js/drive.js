@@ -107,7 +107,7 @@ async function enqueuePhoto(c, p, photo, force = false) {
   const si = c.etapes.findIndex((s) => s.id === photo.stepId);
   const st = c.etapes[si];
   const n = stepState(p, photo.stepId).photoIds.indexOf(photo.id) + 1;
-  const name = fileSafe(`${p.code} - ${String(si + 1).padStart(2, "0")} ${st ? st.label : "photo"} - ${n}`) + ".jpg";
+  const name = fileSafe(photo.stepId === "gw" ? `${p.code} - GW Gateway - ${n}` : `${p.code} - ${String(si + 1).padStart(2, "0")} ${st ? st.label : "photo"} - ${n}`) + ".jpg";
   await DB.put("outbox", { id: c.id + "|" + photo.id, chantierId: c.id, key: photo.id, kind: "photo", photoId: photo.id, name, mime: "image/jpeg",
     path: [CONFIG.driveRootFolder, chantierFolderName(c), fileSafe(p.code) || "sans-code"], created: Date.now() });
   await saveChantier(c);

@@ -2,14 +2,14 @@
    Fichiers de l'appli : réseau d'abord (toujours à jour), copie locale en secours.
    Fonds de carte : gardés au fil de l'eau (zones déjà consultées) pour rester visibles hors connexion.
    Après une modification du code, change VERSION pour forcer la mise à jour du cache. */
-const VERSION = 'v15';
+const VERSION = 'v17';
 const CACHE = 'suivi-chantier-' + VERSION;
 const TILES = 'suivi-chantier-tiles';
 const OCR = 'suivi-chantier-ocr'; // lecture du texte (OCR) : gros fichiers, gardés d'une version à l'autre
 const OCR_FILES = ['lib/ocr/tesseract.min.js', 'lib/ocr/worker.min.js', 'lib/ocr/tesseract-core-simd-lstm.wasm.js', 'lib/ocr/tesseract-core-lstm.wasm.js', 'lib/ocr/lang/eng.traineddata.gz'];
 const MAX_TILES = 1500;
 const FILES = ['./', 'index.html', 'manifest.json', 'css/style.css', 'js/core.js', 'js/sync.js', 'js/drive.js', 'js/reserves.js', 'js/import.js', 'js/qr.js', 'js/exports.js', 'js/ui.js', 'js/logo-data.js',
-  'lib/leaflet.js', 'lib/leaflet.css', 'lib/leaflet.markercluster.js', 'lib/MarkerCluster.css', 'lib/jspdf.umd.min.js', 'lib/jsQR.js', 'lib/zbar.js', 'lib/firebase-app-compat.js', 'lib/firebase-auth-compat.js', 'lib/firebase-firestore-compat.js', 'img/logo-white.png', 'img/logo.png', 'img/icon-192.png', 'img/icon-512.png', 'img/apple-touch-icon.png'];
+  'lib/leaflet.js', 'lib/leaflet.css', 'lib/leaflet.markercluster.js', 'lib/MarkerCluster.css', 'lib/leaflet-gesture-handling.min.js', 'lib/leaflet-gesture-handling.min.css', 'lib/jspdf.umd.min.js', 'lib/jsQR.js', 'lib/zbar.js', 'lib/firebase-app-compat.js', 'lib/firebase-auth-compat.js', 'lib/firebase-firestore-compat.js', 'img/logo-white.png', 'img/logo.png', 'img/icon-192.png', 'img/icon-512.png', 'img/apple-touch-icon.png'];
 const TILE_HOSTS = /(^|\.)(tile\.openstreetmap\.org|arcgisonline\.com|data\.geopf\.fr|mt[0-3]\.google\.com)$/;
 
 self.addEventListener('install', (e) => {

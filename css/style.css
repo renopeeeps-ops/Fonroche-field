@@ -181,7 +181,7 @@ button.section-title.dd:hover{background:var(--orange-soft)}
 .dd-panel{background:#fff;border-radius:var(--radius);box-shadow:var(--shadow);padding:10px 14px;margin:0 0 16px}
 .dd-item{padding:8px 0;border-bottom:1px solid var(--line)}
 .dd-item input{width:20px;height:20px}
-.bigs{display:grid;grid-template-columns:1fr 1fr}
+.bigs{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
 .bigs>div+div{border-left:1px solid var(--line)}
 .bigs .big{font-size:3.6rem;margin:6px 0 18px}
 .dash-title.small{font-size:.95rem;color:var(--red);font-weight:700;margin-top:4px}
@@ -237,3 +237,11 @@ body.mapwide main{max-width:none;padding-left:8px;padding-right:8px}
 .filtgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .filtdet{background:#fff;border-radius:8px;box-shadow:var(--shadow);padding:8px 12px;margin:8px 0}.filtdet>summary{font-weight:700;cursor:pointer;color:var(--navy);padding:4px 0}
 .filtbox .filtgrid{grid-template-columns:1fr}
+
+/* Gateway : le point reste, une petite antenne s'ajoute à son angle (couleur = avancement) */
+.pin.hasgw{overflow:visible;position:relative}
+.gwbadge{position:absolute;top:-17px;right:-15px;line-height:0;pointer-events:none}
+.gwbadge svg{display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.55))}
+.pin.hasgw.s0 .gwbadge{color:var(--grey)}.pin.hasgw.s1 .gwbadge{color:var(--orange)}.pin.hasgw.s2 .gwbadge{color:var(--green)}
+.gwcard{border-left:4px solid var(--orange)}
+.bigs .fin .big,.bigs .fin .dash-title{color:var(--green)}
