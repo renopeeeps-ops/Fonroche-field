@@ -20,7 +20,7 @@ const go = (h) => { location.hash = h; };
 async function rerender() { const y = window.scrollY; await route(); window.scrollTo(0, y); }
 
 async function route() {
-  cleanup();
+  cleanup(); refreshMe();
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   const app = $("#app"); app.replaceChildren();
   try {
@@ -129,7 +129,7 @@ function viewHome() {
       const c = claimChantier(newChantier()); await saveChantier(c); chantiers.push(c); go(`#/c/${c.id}/infos`);
     } }, "＋ Nouveau chantier"),
     el("button", { type: "button", onclick: () => fileIn.click() }, "⬆️ Importer une structure (JSON)"), fileIn] : []),
-    Auth.on && Auth.canCreate ? el("a", { href: "#/users" }, el("button", { type: "button" }, "👥 Utilisateurs")) : null));
+    null));
   if (!myChantiers().length) {
     app.append(el("div", { class: "card empty" }, el("p", {}, "Aucun chantier pour l’instant."),
       el("p", { class: "hint" }, Auth.isSuper ? "Crée un chantier, ajoute ses candélabres, puis prends les photos de chaque étape de pose." : "Aucun chantier ne t’est affecté pour l’instant : demande à ton administrateur de t’ajouter à un chantier et de t’affecter des candélabres.")));
@@ -267,8 +267,10 @@ function viewMap(c) {
   }
   let lassoLine = null, suppressClick = false;
   const inPoly = (pt, poly) => { let ins = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) ins = !ins; } return ins; };
-  const setAdding = (v) => { if (v && moving) endMove(false); adding = v; btnAdd.classList.toggle("on", v); banner.hidden = !v; mapEl.classList.toggle("adding", v); if (!v && draft) { draft.remove(); draft = null; } };
-  const banner = el("div", { class: "addbanner", hidden: true }, "Touche la carte à l’endroit exact du point (tu pourras le déplacer)", el("button", { type: "button", class: "small", onclick: () => setAdding(false) }, "Annuler"));
+  let addKind = "pole";
+  const setAdding = (v, kind = "pole") => { if (v && moving) endMove(false); adding = v; addKind = kind; btnAdd.classList.toggle("on", v && kind === "pole"); btnRes.classList.toggle("on", v && kind === "res"); bannerTxt.textContent = kind === "res" ? "Touche la carte à l’endroit exact de la réserve (tu pourras la déplacer)" : "Touche la carte à l’endroit exact du point (tu pourras le déplacer)"; banner.hidden = !v; try { fabSync(); } catch {} mapEl.classList.toggle("adding", v); if (!v && draft) { draft.remove(); draft = null; } };
+  const bannerTxt = el("span", {}, "Touche la carte à l’endroit exact du point (tu pourras le déplacer)");
+  const banner = el("div", { class: "addbanner", hidden: true }, bannerTxt, el("button", { type: "button", class: "small", onclick: () => setAdding(false) }, "Annuler"));
   const moveBanner = el("div", { class: "addbanner", hidden: true }, "Fais glisser le point (ou touche la carte) à sa bonne position",
     el("button", { type: "button", class: "small primary", onclick: () => endMove(true) }, "✅ Valider"), el("button", { type: "button", class: "small", onclick: () => endMove(false) }, "Annuler"));
   const mapEl = el("div", { id: "map" });
@@ -285,7 +287,7 @@ function viewMap(c) {
     split.addEventListener("pointermove", move); split.addEventListener("pointerup", up);
   });
   split.addEventListener("dblclick", () => { setW(0); try { localStorage.removeItem("sc-panel-w"); } catch {} if (map) map.invalidateSize(); });
-  const btnAdd = el("button", { class: "primary", type: "button", onclick: () => setAdding(!adding) }, "＋ Point sur la carte");
+  const btnAdd = { classList: { toggle() {} } }, btnRes = btnAdd; // (anciens boutons remplacés par le bouton flottant)
   try { clustersOn = localStorage.getItem("sc-clusters") !== "0"; } catch {}
   const ICO = {
     layers: '<path d="M12 3 2 8.5l10 5.5 10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/>',
@@ -311,23 +313,35 @@ function viewMap(c) {
   const layMenu = el("div", { class: "layermenu", hidden: true });
   const filtBox = el("div", { class: "layermenu filtbox", hidden: true });
   const filtChanged = () => { const n = filtCount(filtOf(c)); btnFilt.classList.toggle("has", n > 0); btnFilt.title = n ? `Filtres (${n} actif${n > 1 ? "s" : ""})` : "Filtres"; draw(); };
-  const tools = el("div", { class: "maptools" }, btnAdd,
-    el("button", { type: "button", onclick: async () => { // créer un candélabre à la position GPS
-      try {
-        const pos = await withBusy(() => getPosFine(), "Recherche de la position…");
-        const p = newPole(c.id, nextCode(c.id)); p.lat = pos.lat; p.lng = pos.lng;
-        await savePole(p); poles.push(p); toast(`Candélabre ${p.code} créé à ta position (±${pos.acc} m)`); select(p.id);
-      } catch (e) { toast("⚠️ " + e.message, 5000); }
-    } }, "📍＋ Point ici (GPS)"),
-    el("button", { type: "button", onclick: () => { selId = null; mapSel[c.id] = null; draw(); openSub({ t: "rnew", poleId: "-" }); } }, "⚠️ Réserve ici (GPS)"),
-    el("button", { type: "button", onclick: async () => {
-      try {
-        const pos = await withBusy(() => getPosFine(), "Recherche de la position…");
-        if (me) me.remove(); me = L.circleMarker([pos.lat, pos.lng], { radius: 8, color: "#fff", weight: 3, fillColor: "#2563eb", fillOpacity: 1 }).addTo(map);
-        map.setView([pos.lat, pos.lng], Math.max(map.getZoom(), 19));
-      } catch (e) { toast("⚠️ " + e.message, 5000); }
-    } }, "📍 Ma position"));
-  mv.append(tools, el("div", { class: "mapbody" }, el("div", { class: "mapframe" }, mapEl, banner, moveBanner, selbar, legend), split, panel));
+  /* Bouton flottant « + » : ajouter un point ou une réserve (en touchant la carte, ou à ma position GPS) */
+  const SV = (d) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const IC = { plus: '<path d="M12 5v14M5 12h14"/>', touch: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11m0-1.5a1.5 1.5 0 0 1 3 0V12m0-1a1.5 1.5 0 0 1 3 0v4.5a6 6 0 0 1-6 6h-1.2a6 6 0 0 1-4.6-2.1L4 14.5a1.6 1.6 0 0 1 2.4-2L9 15"/>', gps: '<circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>' };
+  const gpsPole = async () => {
+    try {
+      const pos = await withBusy(() => getPosFine(), "Recherche de la position…");
+      const p = newPole(c.id, nextCode(c.id)); p.lat = pos.lat; p.lng = pos.lng;
+      await savePole(p); poles.push(p); toast(`Candélabre ${p.code} créé à ta position (±${pos.acc} m)`); select(p.id);
+    } catch (e) { toast("⚠️ " + e.message, 5000); }
+  };
+  const gpsRes = () => { selId = null; mapSel[c.id] = null; draw(); openSub({ t: "rnew", poleId: "-" }); };
+  const fabMenu = el("div", { class: "fabmenu", hidden: true });
+  const fab = el("button", { type: "button", class: "fab", title: "Ajouter", "aria-label": "Ajouter un point ou une réserve" }); fab.innerHTML = SV(IC.plus);
+  const fabSync = () => fab.classList.toggle("open", !fabMenu.hidden || adding);
+  const item = (ico, txt, fn) => { const b = el("button", { type: "button", class: "fabitem" }); b.innerHTML = SV(IC[ico]) + `<span>${txt}</span>`; b.addEventListener("click", () => { fabMenu.hidden = true; fabSync(); fn(); }); return b; };
+  fabMenu.append(el("div", { class: "fabgrp" }, "Candélabre"), item("touch", "Placer en touchant la carte", () => setAdding(true, "pole")), item("gps", "À ma position (GPS)", gpsPole),
+    el("div", { class: "fabgrp" }, "Réserve"), item("touch", "Placer en touchant la carte", () => setAdding(true, "res")), item("gps", "À ma position (GPS)", gpsRes));
+  fab.addEventListener("click", () => { if (adding) { setAdding(false); fabSync(); return; } fabMenu.hidden = !fabMenu.hidden; layMenu.hidden = true; filtBox.hidden = true; fabSync(); });
+  const locBtn = el("button", { type: "button", class: "locbtn", title: "Ma position", "aria-label": "Ma position" }); locBtn.innerHTML = SV(IC.gps);
+  locBtn.addEventListener("click", async () => {
+    try {
+      const pos = await withBusy(() => getPosFine(), "Recherche de la position…");
+      if (me) me.remove(); me = L.circleMarker([pos.lat, pos.lng], { radius: 8, color: "#fff", weight: 3, fillColor: "#2563eb", fillOpacity: 1 }).addTo(map);
+      map.setView([pos.lat, pos.lng], Math.max(map.getZoom(), 19));
+    } catch (e) { toast("⚠️ " + e.message, 5000); }
+  });
+  const fabBox = el("div", { class: "fabbox" }, fabMenu, locBtn, fab);
+  L.DomEvent.disableClickPropagation(fabBox); L.DomEvent.disableScrollPropagation(fabBox);
+  mv.append(el("div", { class: "mapbody" }, el("div", { class: "mapframe" }, mapEl, banner, moveBanner, selbar, legend, fabBox), split, panel));
   app.append(mv);
 
   /* Taille : la carte occupe tout l'écran restant (ou tout l'écran en plein écran) */
@@ -472,11 +486,15 @@ function viewMap(c) {
       const p = newPole(c.id, code); p.lat = +q.lat.toFixed(7); p.lng = +q.lng.toFixed(7); await savePole(p); poles.push(p);
       setAdding(false); toast(`Candélabre ${code} ajouté`); select(p.id);
     };
-    const pop = el("div", { class: "pop" }, el("b", {}, "Nouveau point"), el("label", {}, "Code", codeIn), coords,
+    const toRes = () => { const q = draft.getLatLng(); setAdding(false); selId = null; mapSel[c.id] = null; draw(); openSub({ t: "rnew", poleId: "-", lat: q.lat.toFixed(7), lng: q.lng.toFixed(7) }); };
+    const res = addKind === "res";
+    const pop = res ? el("div", { class: "pop" }, el("b", {}, "Nouvelle réserve"), coords,
+      el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: toRes }, "⚠️ Créer la réserve ici"), el("button", { type: "button", class: "small", onclick: () => setAdding(false) }, "Annuler")))
+    : el("div", { class: "pop" }, el("b", {}, "Nouveau point"), el("label", {}, "Code", codeIn), coords,
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: create }, "✅ Candélabre"),
         el("button", { type: "button", class: "small", onclick: () => { const q = draft.getLatLng(); setAdding(false); selId = null; mapSel[c.id] = null; draw(); openSub({ t: "rnew", poleId: "-", lat: q.lat.toFixed(7), lng: q.lng.toFixed(7) }); } }, "⚠️ Réserve")));
     L.DomEvent.disableClickPropagation(pop);
-    draft = L.marker(ll, { draggable: true, zIndexOffset: 2000, icon: L.divIcon({ className: "", html: '<div class="pin draft">＋</div>', iconSize: [30, 30], iconAnchor: [15, 15] }) }).addTo(map);
+    draft = L.marker(ll, { draggable: true, zIndexOffset: 2000, icon: L.divIcon({ className: "", html: res ? '<div class="pin draft" style="background:#c0392b">!</div>' : '<div class="pin draft">＋</div>', iconSize: [30, 30], iconAnchor: [15, 15] }) }).addTo(map);
     draft.bindPopup(pop, { closeOnClick: false, autoClose: false, minWidth: 230 }); draft.on("dragend", upd); upd(); draft.openPopup();
   };
   map.on("click", (e) => { if (moving) { movePos = e.latlng; draw(); return; } if (!adding) return; if (draft) { draft.setLatLng(e.latlng); draft.fire("dragend"); draft.openPopup(); } else placeDraft(e.latlng); });
@@ -881,17 +899,31 @@ function viewUsers() {
   const list = el("div");
   const draw = () => {
     list.replaceChildren();
+    const myAdmin = chantiers.filter((c) => canAdmin(c)); // chantiers sur lesquels je peux placer des gens
+    const roleLabel = (u) => u.role === "super" ? "Super-administrateur" : chantiers.some((c) => c.members && c.members[u.id] === "admin") ? "Administrateur de chantier" : "Installateur";
     for (const u of [...manageableUsers()].sort((a, b) => (a.nom || a.email || "").localeCompare(b.nom || b.email || "", "fr"))) {
-      const mine = chantiers.filter((c) => c.members && c.members[u.id]);
+      const mine = chantiers.filter((c) => c.members && c.members[u.id]), self = u.id === Auth.uid;
+      const roleSel = Auth.isSuper && !self ? el("select", { onchange: async (e) => {
+        const toSuper = e.target.value === "super";
+        if (!confirm(toSuper ? `Donner TOUS les droits (super-administrateur) à ${u.nom || u.email} ?` : `Retirer les droits de super-administrateur à ${u.nom || u.email} ?`)) { e.target.value = u.role === "super" ? "super" : "user"; return; }
+        u.role = toSuper ? "super" : "user"; await Sync.saveUser(u); toast("Rôle modifié"); draw();
+      } }, el("option", { value: "user", selected: u.role !== "super" }, "Utilisateur (selon ses chantiers)"), el("option", { value: "super", selected: u.role === "super" }, "Super-administrateur")) : null;
+      const rows = u.role === "super" ? [el("p", { class: "hint" }, "Accès à tous les chantiers.")] : myAdmin.map((c) => {
+        const cur = (c.members && c.members[u.id]) || "";
+        return el("label", {}, c.nom || "Chantier sans nom", el("select", { disabled: !Auth.isSuper && cur === "admin", onchange: async (e) => { await setMember(c, u.id, e.target.value); toast("Rôle modifié"); draw(); } },
+          el("option", { value: "", selected: !cur }, "— aucun accès —"), el("option", { value: "poseur", selected: cur === "poseur" }, "Installateur"),
+          ...(Auth.isSuper ? [el("option", { value: "admin", selected: cur === "admin" }, "Administrateur du chantier")] : (cur === "admin" ? [el("option", { value: "admin", selected: true }, "Administrateur du chantier")] : []))));
+      });
       list.append(el("div", { class: "card user-card" },
-        el("div", {}, el("b", {}, u.nom || "(sans nom)"), u.role === "super" ? el("span", { class: "badge s2", style: "margin-left:8px" }, "Super-admin") : null,
-          el("div", { class: "hint" }, u.email || ""),
-          el("div", { class: "hint" }, mine.length ? mine.map((c) => `${c.nom || "Chantier"} (${c.members[u.id] === "admin" ? "admin" : "installateur"})`).join(" · ") : "Aucun chantier")),
+        el("div", {}, el("b", {}, u.nom || "(sans nom)"), el("span", { class: "badge " + (u.role === "super" ? "s2" : "s1"), style: "margin-left:8px" }, roleLabel(u)),
+          el("div", { class: "hint" }, u.email || "")),
+        roleSel ? el("label", {}, "Rôle général", roleSel) : null,
+        rows.length ? el("div", { class: "hint", style: "margin-top:8px;font-weight:700" }, "Accès par chantier") : null,
+        ...rows,
         el("div", { class: "btns" },
           el("button", { type: "button", class: "small", onclick: async () => { const n = prompt("Nom affiché :", u.nom || ""); if (n === null) return; u.nom = n.trim(); await Sync.saveUser(u); draw(); } }, "✏️ Nom"),
           el("button", { type: "button", class: "small", onclick: async () => { try { await Sync.resetPassword(u.email); toast("E-mail de réinitialisation envoyé à " + u.email, 4000); } catch (e) { toast("⚠️ " + (e.code || e.message)); } } }, "🔑 Nouveau mot de passe"),
-          Auth.isSuper && u.id !== Auth.uid ? el("button", { type: "button", class: "small", onclick: async () => { if (!confirm(u.role === "super" ? "Retirer les droits de super-administrateur ?" : "Donner TOUS les droits (super-administrateur) à cette personne ?")) return; u.role = u.role === "super" ? "user" : "super"; await Sync.saveUser(u); draw(); } }, u.role === "super" ? "Retirer super-admin" : "Passer super-admin") : null,
-          Auth.isSuper && u.id !== Auth.uid ? el("button", { type: "button", class: "small danger", onclick: async () => {
+          Auth.isSuper && !self ? el("button", { type: "button", class: "small danger", onclick: async () => {
             if (!confirm(`Supprimer l’accès de ${u.nom || u.email} ? Il sera retiré de tous les chantiers.\n(Pour effacer aussi son compte de connexion, supprime-le dans la console Firebase › Authentication.)`)) return;
             for (const c of mine) await setMember(c, u.id, ""); await Sync.deleteUser(u.id); toast("Utilisateur supprimé");
           } }, "Supprimer") : null)));
@@ -908,7 +940,7 @@ function viewUsers() {
       catch (err) { toast("⚠️ " + (/already/.test(err.code) ? "Cette adresse a déjà un compte" : /weak/.test(err.code) ? "Mot de passe trop faible" : err.code || err.message), 5000); }
       e.target.disabled = false;
     } }, "Créer le compte")),
-    el("p", { class: "hint" }, "Communique-lui son e-mail et ce mot de passe provisoire ; il pourra le changer via « Mot de passe oublié » (bouton 🔑). Ensuite, ajoute-le à un chantier (onglet Chantier › Équipe).")),
+    el("p", { class: "hint" }, "Communique-lui son e-mail et ce mot de passe provisoire ; il pourra le changer via « Mot de passe oublié » (bouton 🔑). Ensuite, donne-lui un rôle et un chantier dans sa fiche ci-dessous.")),
     list);
   draw();
 }
@@ -916,27 +948,28 @@ function viewUsers() {
 /* =============================== PROFIL / RÉGLAGES =============================== */
 async function viewMe() {
   setHeader("Mon profil", "Réglages de l’application", "#/");
-  const app = $("#app");
-  if (!Auth.on) app.append(el("div", { class: "card" }, el("h2", {}, "Qui prend les photos ?"),
+  const app = $("#app"), cards = {}, put = (k, n) => { cards[k] = n; };
+  if (!Auth.on) put("nom", el("div", { class: "card" }, el("h2", {}, "Qui prend les photos ?"),
     el("label", {}, "Ton nom (inscrit sur chaque photo)", el("input", { value: getAuteur(), placeholder: "ex. Jean Dupont", oninput: (e) => setAuteur(e.target.value.trim()) }))));
-  app.append(el("div", { class: "card" }, el("h2", {}, "☁️ Google Drive"),
+  put("drive", el("div", { class: "card" }, el("h2", {}, "☁️ Google Drive"),
     driveEnabled() ? el("label", { class: "check" }, el("input", { type: "checkbox", checked: driveWanted(), onchange: (e) => setDriveWanted(e.target.checked) }), "Envoyer automatiquement les photos et exports sur Drive")
       : el("p", { class: "hint" }, "Non activé : renseigne googleClientId dans js/core.js (voir README).")));
   if (Auth.on) {
     const mine = chantiers.filter((c) => c.members && c.members[Auth.uid]);
-    app.append(el("div", { class: "card" }, el("h2", {}, "🪪 Mon compte"),
+    put("compte", el("div", { class: "card" }, el("h2", {}, "🪪 Mon compte"),
       el("p", {}, el("b", {}, userName(Auth.uid)), ` · ${Sync.user.email || ""}`),
       el("p", { class: "hint" }, Auth.isSuper ? "Super-administrateur : accès à tous les chantiers et aux utilisateurs."
         : mine.length ? "Mes chantiers : " + mine.map((c) => `${c.nom || "Chantier"} (${c.members[Auth.uid] === "admin" ? "administrateur" : "installateur"})`).join(", ") : "Aucun chantier affecté pour l’instant.")));
   }
-  app.append(el("div", { class: "card" }, el("h2", {}, "🔄 Base partagée"),
+  put("base", el("div", { class: "card" }, el("h2", {}, "🔄 Base partagée"),
     !Sync.enabled ? el("p", { class: "hint" }, "Non activée : renseigne la configuration Firebase dans js/core.js (voir README, étape « Base partagée »). Les données restent sur ce téléphone.")
       : Sync.user ? el("div", {}, el("p", {}, `Connecté : ${Sync.user.email || ""}`), el("p", { class: "hint" }, Sync.status().txt + ". Les chantiers, candélabres, réserves et photos sont partagés en direct entre tous les téléphones connectés."),
         el("div", { class: "btns" }, el("button", { type: "button", onclick: () => Sync.resend() }, "⬆️ Renvoyer toutes les données de ce téléphone"), el("button", { type: "button", onclick: () => Sync.logout() }, "Se déconnecter")))
       : el("div", {}, el("p", { class: "hint" }, "Non connecté : les données restent sur ce téléphone et seront envoyées à la connexion."), el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: () => Sync.showLogin() }, "Se connecter")))));
   const info = el("p", { class: "hint" }, "Calcul de l’espace utilisé…");
-  app.append(el("div", { class: "card" }, el("h2", {}, "Stockage sur cet appareil"), info,
+  put("stock", el("div", { class: "card" }, el("h2", {}, "Stockage sur cet appareil"), info,
     el("p", { class: "hint" }, "Les chantiers et photos sont enregistrés sur ce téléphone. Ne vide pas les données du site tant que des fichiers sont en attente d’envoi vers Drive. Installe l’appli sur l’écran d’accueil pour un stockage plus durable.")));
+  app.append(...["nom", "compte", "base", "drive", "stock"].map((k) => cards[k]).filter(Boolean));
   try {
     const e = await navigator.storage.estimate();
     info.textContent = `Utilisé : ${(e.usage / 1048576).toFixed(1)} Mo sur ${(e.quota / 1048576).toFixed(0)} Mo disponibles.`;

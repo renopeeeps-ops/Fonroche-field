@@ -268,7 +268,20 @@ body.mapwide main{max-width:none;padding-left:8px;padding-right:8px}
 @media (max-width:560px){.member{grid-template-columns:1fr}}
 
 .outbtn{width:38px;height:38px;border-radius:50%;border:1px solid rgba(255,255,255,.5);background:transparent;color:#fff;font-size:1.1rem;padding:0;flex:none}
-.outbtn[hidden]{display:none}
+.outbtn[hidden]{display:none}a.outbtn{display:flex;align-items:center;justify-content:center;text-decoration:none}
 .passrow{display:flex;gap:6px;align-items:stretch}.passrow input{flex:1;min-width:0}
 .passrow .eye{width:46px;padding:0;font-size:1.2rem;flex:none}
 .passrow .eye{color:var(--navy);background:#fff}
+
+.fabbox{position:absolute;right:10px;bottom:28px;z-index:600;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+.fab{width:56px;height:56px;border-radius:50%;border:0;background:var(--orange);color:#fff;box-shadow:0 3px 10px rgba(0,0,0,.35);padding:0;display:flex;align-items:center;justify-content:center}
+.fab svg{width:28px;height:28px;transition:transform .15s}.fab.open svg{transform:rotate(45deg)}.fab.open{background:var(--navy)}
+.locbtn{width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:#fff;color:var(--navy);box-shadow:0 2px 6px rgba(0,0,0,.25);padding:0;display:flex;align-items:center;justify-content:center}
+.fabmenu{background:#fff;border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.35);padding:6px;min-width:230px}
+.fabmenu[hidden]{display:none}
+.fabgrp{font-size:.7rem;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:var(--orange);padding:8px 10px 2px}
+.fabitem{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:transparent;padding:10px;border-radius:8px;font-size:.92rem;color:var(--navy)}
+.fabitem:hover,.fabitem:active{background:#f3f1ec}.fabitem svg{width:20px;height:20px;flex:none}
+.outbtn svg{width:20px;height:20px}
+.rolesel{display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center;margin-top:8px}
+.rolesel select{min-width:150px}
