@@ -30,17 +30,17 @@ const CONFIG = {
 
   /* Google Drive : colle ici l'ID client OAuth (le même que l'appli Réception convient). Vide = désactivé. */
   googleClientId: "",
-  driveRootFolder: "Fonroche Field",
+  driveRootFolder: "Suivi chantier – Photos",
 
   /* Base partagée (Firebase) : colle ici la configuration de ton projet Firebase (voir README, étape « Base partagée »).
      Laisse apiKey vide = l'appli reste 100 % locale (comme l'étape 1). */
   firebase: {
-    apiKey: "AIzaSyCLruzH91JUSIu6xX6AXEzr9VXx0O-4HCY",
-    authDomain: "fonroche-field.firebaseapp.com",
-    projectId: "fonroche-field",
-    storageBucket: "fonroche-field.firebasestorage.app",
-    messagingSenderId: "734505139865",
-    appId: "1:734505139865:web:48f26d9fb237f965fe0208",
+    apiKey: "",
+    authDomain: "",
+    projectId: "",
+    storageBucket: "",
+    messagingSenderId: "",
+    appId: "",
   },
 
   /* Réserves */
@@ -263,8 +263,14 @@ function chantierStats(c) {
 }
 
 /* ---------- Profil (nom de la personne qui prend les photos) ---------- */
-const getAuteur = () => { try { return localStorage.getItem("sc-auteur") || ""; } catch { return ""; } };
-const setAuteur = (v) => { try { localStorage.setItem("sc-auteur", v); } catch {} const n = $("#meName"); if (n) n.textContent = v; };
+const prettyName = (mail) => String(mail || "").split("@")[0].split(/[._\-+]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
+const accountName = () => { if (!Auth.on) return ""; const m = Auth.me; return (m && m.nom) || prettyName(Sync.user && Sync.user.email); };
+const getAuteur = () => { const a = accountName(); if (a) return a; try { return localStorage.getItem("sc-auteur") || ""; } catch { return ""; } };
+const setAuteur = (v) => { if (!Auth.on) { try { localStorage.setItem("sc-auteur", v); } catch {} } refreshMe(); };
+function refreshMe() {
+  const a = getAuteur(), n = $("#meName"); if (n) n.textContent = (a || "").split(" ")[0];
+  const o = $("#btnOut"); if (o) o.hidden = !Auth.on;
+}
 
 /* ---------- GPS ---------- */
 function getPosQuick(timeout = 6000) { // pour horodater une photo, sans bloquer

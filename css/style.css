@@ -122,7 +122,7 @@ button.small{padding:6px 10px;font-size:.85rem}
 #toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,40px);background:#222;color:#fff;padding:10px 16px;border-radius:999px;opacity:0;transition:.25s;pointer-events:none;z-index:90;max-width:92vw;text-align:center;font-size:.92rem}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 .fab{position:fixed;right:16px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:40;box-shadow:0 4px 14px rgba(0,0,0,.3);border-radius:99px;padding:14px 18px}
-@media (max-width:520px){.top .logo{height:32px}.me span{display:none}}
+@media (max-width:520px){.top .logo{height:32px}}
 
 
 /* ---- Tableau de bord (accueil) ---- */
@@ -266,3 +266,8 @@ body.mapwide main{max-width:none;padding-left:8px;padding-right:8px}
 .modal-ov{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:3000;display:flex;align-items:center;justify-content:center;padding:16px}
 .modal{background:#fff;border-radius:14px;padding:18px;max-width:420px;width:100%}
 @media (max-width:560px){.member{grid-template-columns:1fr}}
+
+.outbtn{width:38px;height:38px;border-radius:50%;border:1px solid rgba(255,255,255,.5);background:transparent;color:#fff;font-size:1.1rem;padding:0;flex:none}
+.outbtn[hidden]{display:none}
+.passrow{display:flex;gap:6px;align-items:stretch}.passrow input{flex:1;min-width:0}
+.passrow .eye{width:46px;padding:0;font-size:1.2rem;flex:none}

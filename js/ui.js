@@ -38,7 +38,7 @@ window.addEventListener("hashchange", route);
 /* ---- Utilitaires partagés ---- */
 function askAuteur() {
   let a = getAuteur();
-  if (!a) { a = (prompt("Ton nom (il sera inscrit sur chaque photo et chaque action) :") || "").trim(); if (a) setAuteur(a); }
+  if (!a && !Auth.on) { a = (prompt("Ton nom (il sera inscrit sur chaque photo et chaque action) :") || "").trim(); if (a) setAuteur(a); }
   return a;
 }
 function photoThumb(m, caption, onDelete) { // vignette : photo locale, sinon téléchargée depuis Drive (prise sur un autre téléphone)
@@ -916,7 +916,7 @@ function viewUsers() {
 async function viewMe() {
   setHeader("Mon profil", "Réglages de l’application", "#/");
   const app = $("#app");
-  app.append(el("div", { class: "card" }, el("h2", {}, "Qui prend les photos ?"),
+  if (!Auth.on) app.append(el("div", { class: "card" }, el("h2", {}, "Qui prend les photos ?"),
     el("label", {}, "Ton nom (inscrit sur chaque photo)", el("input", { value: getAuteur(), placeholder: "ex. Jean Dupont", oninput: (e) => setAuteur(e.target.value.trim()) }))));
   app.append(el("div", { class: "card" }, el("h2", {}, "☁️ Google Drive"),
     driveEnabled() ? el("label", { class: "check" }, el("input", { type: "checkbox", checked: driveWanted(), onchange: (e) => setDriveWanted(e.target.checked) }), "Envoyer automatiquement les photos et exports sur Drive")
@@ -945,7 +945,8 @@ async function viewMe() {
 /* =============================== DÉMARRAGE =============================== */
 (async function init() {
   try { await loadAll(); } catch (e) { console.error(e); toast("⚠️ Stockage local indisponible : les données ne seront pas conservées"); }
-  setAuteur(getAuteur());
+  const bo = $("#btnOut"); if (bo) bo.addEventListener("click", () => { if (confirm("Se déconnecter ?")) Sync.logout(); });
+  refreshMe();
   Sync.init();
   initOffline();
   await route();

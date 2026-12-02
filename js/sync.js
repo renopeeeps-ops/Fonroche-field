@@ -10,7 +10,7 @@ const Sync = (() => {
   const cfg = CONFIG.firebase || {};
   const enabled = !!(cfg.apiKey && cfg.projectId) && typeof firebase !== "undefined";
   const COLLS = ["chantiers", "poles", "pmeta", "reserves"];
-  let rootMode = "", rootUnsubs = [], scoped = new Map(), auth = null, db = null, user = null, skipped = false, pendingN = 0, errMsg = "", started = false, chain = Promise.resolve();
+  let rootMode = "", rootUnsubs = [], scoped = new Map(), auth = null, db = null, user = null, pendingN = 0, errMsg = "", started = false, chain = Promise.resolve();
   const clean = (o) => JSON.parse(JSON.stringify(o));
 
   /* Où ranger un document reçu, selon sa collection */
@@ -125,12 +125,16 @@ const Sync = (() => {
   /* Annuaire des utilisateurs (lisible par tout compte connecté) */
   function listenUsers() {
     db.collection("users").onSnapshot((snap) => {
+      if (!snap.metadata.fromCache && user && !snap.docs.some((d) => d.id === user.uid)) { // premier passage : fiche perso ; le tout premier compte devient super-administrateur
+        const first = !snap.docs.some((d) => d.data().role === "super");
+        db.collection("users").doc(user.uid).set({ email: user.email || "", nom: prettyName(user.email), role: first ? "super" : "user" }).catch((e) => console.warn("Fiche utilisateur", e && e.code));
+      }
       for (const ch of snap.docChanges()) {
         if (ch.type === "removed") users = users.filter((u) => u.id !== ch.doc.id);
         else { const d = ch.doc.data(); d.id = ch.doc.id; const i = users.findIndex((u) => u.id === d.id); if (i >= 0) users[i] = d; else users.push(d); }
       }
       try { localStorage.setItem("sc-users", JSON.stringify(users)); } catch {}
-      const me = Auth.me; if (me && me.nom && getAuteur() !== me.nom) setAuteur(me.nom);
+      refreshMe();
       rescope(); badge(); if (typeof onRemoteChange === "function") onRemoteChange("users");
     }, (err) => console.warn("Écoute users", err && err.code));
   }
@@ -185,8 +189,11 @@ const Sync = (() => {
   function hideLogin() { const l = $("#login"); if (l) l.remove(); }
   function showLogin(msg) {
     hideLogin();
-    const email = el("input", { type: "email", placeholder: "adresse e-mail du service", autocomplete: "username", inputmode: "email", autocapitalize: "none" });
-    const pass = el("input", { type: "password", placeholder: "mot de passe", autocomplete: "current-password" });
+    const email = el("input", { type: "email", placeholder: "adresse e-mail", autocomplete: "username", inputmode: "email", autocapitalize: "none" });
+    const pass = el("input", { type: "text", placeholder: "mot de passe", autocomplete: "current-password", autocapitalize: "none", autocorrect: "off", spellcheck: "false" });
+    const eye = el("button", { type: "button", class: "eye", title: "Masquer le mot de passe", "aria-label": "Masquer le mot de passe" }, "🙈");
+    let shown = true;
+    eye.addEventListener("click", () => { shown = !shown; pass.type = shown ? "text" : "password"; eye.textContent = shown ? "🙈" : "👁"; eye.title = shown ? "Masquer le mot de passe" : "Afficher le mot de passe"; });
     const err = el("p", { class: "login-err" }, msg || "");
     try { email.value = localStorage.getItem("sc-sync-email") || ""; } catch {}
     const submit = async () => {
@@ -201,11 +208,9 @@ const Sync = (() => {
     pass.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
     document.body.append(el("div", { id: "login" }, el("div", { class: "login-box" },
       el("img", { src: "img/logo-white.png", alt: "", class: "login-logo" }),
-      el("h2", {}, "Base partagée"),
-      el("p", { class: "hint" }, "Connecte-toi avec le compte du service pour voir et mettre à jour les chantiers sur tous les téléphones."),
-      el("label", {}, "E-mail", email), el("label", {}, "Mot de passe", pass), err,
-      el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: submit }, "Se connecter"),
-        el("button", { type: "button", onclick: () => { skipped = true; hideLogin(); toast("Mode local : les modifications seront envoyées à ta prochaine connexion"); } }, "Continuer sans connexion")))));
+      el("h2", {}, "Connexion"),
+      el("label", {}, "E-mail", email), el("label", {}, "Mot de passe", el("div", { class: "passrow" }, pass, eye)), err,
+      el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: submit }, "Se connecter")))));
   }
 
   /* Si un autre compte se connecte sur ce téléphone, on efface les données locales du précédent (sauf s'il reste des envois en attente) */
@@ -241,7 +246,8 @@ const Sync = (() => {
         purgeIfOtherUser().then(() => { rescope(); catchUp(false); });
         track(db.waitForPendingWrites());
         const w = $("#syncUser"); if (w) w.textContent = user.email || "";
-      } else { stopScopes(); if (!skipped) showLogin(firstState ? "" : "Session terminée : reconnecte-toi."); }
+        refreshMe();
+      } else { refreshMe(); stopScopes(); showLogin(firstState ? "" : "Session terminée : reconnecte-toi."); }
       firstState = false; badge();
     });
   }
