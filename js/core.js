@@ -159,6 +159,7 @@ function reconcilePole(p) {
   for (const m of pmetas) if (m.poleId === p.id && m.stepId && !m.reserveId) (by[m.stepId] = by[m.stepId] || []).push(m);
   for (const k of Object.keys(p.steps || {})) p.steps[k].photoIds = (by[k] || []).sort(byDate).map((m) => m.id);
   for (const k of Object.keys(by)) if (!p.steps[k]) stepState(p, k).photoIds = by[k].sort(byDate).map((m) => m.id);
+  for (const k of Object.keys(p.steps || {})) { const s = p.steps[k]; if (s.photoIds.length && !s.checked) { s.checked = true; if (!s.date) s.date = by[k][by[k].length - 1].date; } } // photo = étape réalisée
 }
 const metasOfReserve = (id, phase) => pmetas.filter((m) => m.reserveId === id && (!phase || m.phase === phase)).sort(byDate);
 const reconcileAll = () => poles.forEach(reconcilePole);
@@ -214,7 +215,7 @@ const stepsOf = (c, p) => {
 const allSteps = (c) => stepsOf(c, { gw: true }); // toutes les étapes possibles, GW comprise (filtres, exports)
 function stepDone(p, st) {
   const s = p.steps[st.id];
-  return !!s && (s.photoIds.length > 0 || (!st.photoRequired && s.checked));
+  return !!s && (s.checked || s.photoIds.length > 0); // la case « réalisé » est cochée automatiquement dès qu'il y a une photo
 }
 function progress(c, p) {
   const L = stepsOf(c, p), T = L.length, D = L.filter((st) => stepDone(p, st)).length;

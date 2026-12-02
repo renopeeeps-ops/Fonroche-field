@@ -6,12 +6,15 @@ const blobToDataUrl = (b) => new Promise((res, rej) => { const r = new FileReade
 const photoBlob = (ph) => new Blob([ph.buf], { type: ph.type || "image/jpeg" });
 
 /* ---------- CSV ---------- */
-function buildCsv(c) {
+const polesSel = (c, ids) => polesOf(c.id).filter((p) => !ids || ids.has(p.id));
+const resSel = (c, ids) => reservesOf(c.id).filter((r) => !ids || (r.poleId && ids.has(r.poleId)));
+const selTag = (ids) => (ids ? ` - sélection ${ids.size} points` : "");
+function buildCsv(c, ids) {
   const esc = (v) => { v = v == null ? "" : String(v); return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   const head = ["Chantier", "Commune", "Client", "Poseur", "Candélabre", "N° AGL", "Source AGL", "Gateway prévue", "N° GW (EUI)", "Source GW", ...fieldDefs(c).map((f) => f.label), "Latitude", "Longitude", "Avancement (%)", "Statut",
     ...allSteps(c).flatMap((st) => [`${st.label} - date`, `${st.label} - photos`]), "Réserves ouvertes", "Réserves (total)", "Notes"];
   const rows = [head];
-  for (const p of polesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))) {
+  for (const p of polesSel(c, ids).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))) {
     const pr = progress(c, p);
     rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.agl, p.agl ? p.aglSrc || "" : "", p.gw ? "Oui" : "Non", p.gwId || "", p.gwId ? p.gwSrc || "" : "", ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
       ...allSteps(c).flatMap((st) => { if (st.kind === "gw" && !p.gw) return ["", ""]; const s = p.steps[st.id]; return [s && s.date ? frDate(s.date) : "", s ? s.photoIds.length : 0]; }),
@@ -19,9 +22,9 @@ function buildCsv(c) {
   }
   return "﻿" + rows.map((r) => r.map(esc).join(";")).join("\r\n");
 }
-async function exportCsv(c) {
-  const blob = new Blob([buildCsv(c)], { type: "text/csv;charset=utf-8" });
-  const name = `Suivi - ${baseName(c)}.csv`;
+async function exportCsv(c, ids) {
+  const blob = new Blob([buildCsv(c, ids)], { type: "text/csv;charset=utf-8" });
+  const name = `Suivi - ${baseName(c)}${selTag(ids)}.csv`;
   download(blob, name);
   if (await enqueueFile(c, "csv", name, blob, "text/csv")) toast(navigator.onLine ? "☁️ CSV mis en file d’envoi vers Drive" : "📴 CSV gardé, envoi au retour du réseau");
   else toast("CSV téléchargé");
@@ -50,7 +53,7 @@ async function exportReservesCsv(c) {
 }
 
 /* Export JSON complet : toutes les données du chantier, pour les réutiliser ailleurs (SIG, base de données, autre outil) */
-function buildJson(c) {
+function buildJson(c, ids) {
   const driveUrl = (m) => (m.driveId ? "https://drive.google.com/file/d/" + m.driveId + "/view" : "");
   const photo = (m) => ({ id: m.id, date: m.date, auteur: m.auteur, latitude: m.lat, longitude: m.lng, precision_m: m.acc, drive: driveUrl(m) });
   return {
@@ -59,14 +62,14 @@ function buildJson(c) {
       champs: (c.champs || []).map((f) => f.label),
       etapes: c.etapes.map((e, i) => ({ ordre: i + 1, id: e.id, nom: e.label, aide: e.hint || "", photo_obligatoire: e.photoRequired !== false, lecture_qr: e.kind === "qr" })),
       dossier_drive: (c.drive && c.drive.folderUrl) || "" },
-    candelabres: polesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true })).map((p) => {
+    candelabres: polesSel(c, ids).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true })).map((p) => {
       const pr = progress(c, p);
       return { id: p.id, code: p.code, numero_agl: p.agl, source_agl: p.agl ? p.aglSrc || "" : "", gateway_prevue: !!p.gw, numero_gw: p.gwId || "", source_gw: p.gwId ? p.gwSrc || "" : "", modele: p.modele || "", champs: Object.fromEntries((c.champs || []).map((f) => [f.label, fieldVal(p, f.key)])), latitude: p.lat, longitude: p.lng, avancement_pct: pr.pct, statut: STATUS[pr.status], notes: p.notes,
         etapes: stepsOf(c, p).map((e) => { const s = p.steps[e.id]; return { etape: e.label, realisee: stepDone(p, e), date: s && s.date || "", auteur: s && s.auteur || "", commentaire: s && s.comment || "",
           photos: pmetas.filter((m) => m.poleId === p.id && m.stepId === e.id && !m.reserveId).sort(byDate).map(photo) }; }),
         reserves: reservesOfPole(p.id).map((r) => r.code) };
     }),
-    reserves: reservesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true })).map((r) => {
+    reserves: resSel(c, ids).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true })).map((r) => {
       const pos = resPos(r), pole = r.kind === "candelabre" ? poleById(r.poleId) : null;
       return { id: r.id, code: r.code, type: r.kind === "candelabre" ? "candelabre" : "autre_point", candelabre: pole ? pole.code : "", numero_agl: pole ? pole.agl : "", intitule: r.titre,
         description: r.description, gravite: r.gravite, statut: r.statut, a_reprendre_par: r.assigne, cree_le: new Date(r.created).toISOString(), cree_par: r.createdBy,
@@ -76,21 +79,21 @@ function buildJson(c) {
     }),
   };
 }
-async function exportJson(c) {
-  const blob = new Blob([JSON.stringify(buildJson(c), null, 1)], { type: "application/json" });
-  const name = `Export complet - ${baseName(c)}.json`;
+async function exportJson(c, ids) {
+  const blob = new Blob([JSON.stringify(buildJson(c, ids), null, 1)], { type: "application/json" });
+  const name = `Export complet - ${baseName(c)}${selTag(ids)}.json`;
   download(blob, name);
   if (await enqueueFile(c, "json", name, blob, "application/json")) toast(navigator.onLine ? "☁️ JSON mis en file d’envoi vers Drive" : "📴 JSON gardé, envoi au retour du réseau"); else toast("Export JSON téléchargé");
   autoFlush();
 }
 
 /* ---------- Dossier photographique PDF ---------- */
-async function buildDossierPdf(c, setMsg) {
+async function buildDossierPdf(c, setMsg, ids) {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const PW = 210, PH = 297, M = 12, CW = PW - 2 * M;
   const ORANGE = [232, 128, 26], INK = [31, 41, 51], GREY = [107, 114, 128];
-  const ps = polesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }));
+  const ps = polesSel(c, ids).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }));
   const st = chantierStats(c);
 
   /* --- Page de garde + tableau de synthèse --- */
@@ -177,7 +180,7 @@ async function buildDossierPdf(c, setMsg) {
     }
   }
   /* --- Réserves : tableau puis une page par réserve --- */
-  const rs = reservesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }));
+  const rs = resSel(c, ids).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }));
   if (rs.length) {
     doc.addPage(); y = M; doc.setFillColor(192, 57, 43).rect(0, 0, PW, 3, "F");
     doc.setFont("helvetica", "bold").setFontSize(16).setTextColor(...INK).text("Réserves", M, y + 7);
@@ -223,14 +226,14 @@ async function buildDossierPdf(c, setMsg) {
   for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFont("helvetica", "normal").setFontSize(8).setTextColor(...GREY).text(`Page ${i} / ${n}`, PW - M, PH - 6, { align: "right" }); }
   return doc.output("blob");
 }
-async function exportPdf(c) {
+async function exportPdf(c, ids) {
   try {
     if (driveEnabled() && navigator.onLine) { // photos prises par un collègue : on les récupère depuis Drive (une confirmation Google peut s'ouvrir)
       let miss = 0; for (const m of pmetas.filter((x) => x.chantierId === c.id && x.driveId)) { const r = await DB.get("photos", m.id); if (!r || !r.buf) miss++; }
       if (miss) { try { await getDriveToken(true); } catch (e) { toast("⚠️ Google non confirmé : les photos des collègues seront absentes du PDF", 5000); } }
     }
-    const blob = await withBusy((set) => buildDossierPdf(c, set), "Génération du dossier PDF…");
-    const name = `Dossier photo - ${baseName(c)}.pdf`;
+    const blob = await withBusy((set) => buildDossierPdf(c, set, ids), "Génération du dossier PDF…");
+    const name = `Dossier photo - ${baseName(c)}${selTag(ids)}.pdf`;
     download(blob, name);
     if (await enqueueFile(c, "pdf", name, blob, "application/pdf")) toast(navigator.onLine ? "☁️ PDF mis en file d’envoi vers Drive" : "📴 PDF gardé, envoi au retour du réseau");
     else toast("PDF téléchargé");

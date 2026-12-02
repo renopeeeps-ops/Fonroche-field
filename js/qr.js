@@ -33,6 +33,9 @@ const extractAgl = (text) => parseAgl(text, true).code;
 
 /* Gateway : le QR de l'étiquette contient l'EUI (16 caractères hexadécimaux, ex. 7076FF0091010014) et ne commence pas par AGL */
 const HEXFIX = { O: "0", Q: "0", I: "1", L: "1", S: "5", Z: "2" };
+/* Formats attendus (pour valider une saisie à la main) */
+const aglValid = (t) => /^AGL\d{11}$/.test(String(t || "").trim().toUpperCase());
+const gwValid = (t) => /^([0-9A-F]{16}|\d{6,})$/.test(String(t || "").trim().toUpperCase());
 const stripLetters = (t) => t.replace(/^[A-Z]{3}[\s\-_:]*(?=\d)/, ""); // « ABC12345 » → « 12345 » : on garde les chiffres, sans les 3 lettres devant
 function extractGwEx(text, strict) {
   const raw = String(text || "").trim(); if (!raw) return { code: "", status: "NON TROUVÉ" };

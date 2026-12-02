@@ -102,7 +102,7 @@ function viewHome() {
         el("div", { class: "bigs" },
           el("div", {}, el("div", { class: "dash-title" }, "Chantiers suivis"), el("div", { class: "big" }, String(t.chantiers))),
           el("div", {}, el("div", { class: "dash-title" }, "Candélabres suivis"), el("div", { class: "big" }, String(t.total))),
-          t.finis ? el("div", { class: "fin" }, el("div", { class: "dash-title" }, "Chantiers terminés"), el("div", { class: "big" }, String(t.finis))) : null),
+          el("div", { class: "fin" + (t.finis ? "" : " zero") }, el("div", { class: "dash-title" }, "Chantiers terminés"), el("div", { class: "big" }, String(t.finis)))),
         el("div", { class: "dash-title" }, "Avancement de la pose"),
         kpiRow([{ n: t.done, label: "Terminés", cls: "ok" }, { n: t.started, label: "En cours", cls: "mid" }, { n: t.todo, label: "À faire", cls: "grey" }]),
         el("div", { class: "dash-title small" }, "Réserves à lever"),
@@ -205,12 +205,14 @@ function filterPanel(c, onChange) {
 }
 
 /* ---- Carte ---- */
-const GW_SVG = (() => { // antenne : disque + mât + 3 arcs de chaque côté ; halo blanc pour rester lisible sur le satellite
+function gwSvg(size = 26, halo = true) { // antenne : disque + mât + 3 arcs de chaque côté (halo blanc pour rester lisible sur le satellite)
   const arc = (r, side) => { const a = (43 * Math.PI) / 180, cx = 256, cy = 228, x = cx + side * r * Math.cos(a), y1 = cy - r * Math.sin(a), y2 = cy + r * Math.sin(a);
     return `M${x.toFixed(0)} ${y1.toFixed(0)}A${r} ${r} 0 0 ${side < 0 ? 0 : 1} ${x.toFixed(0)} ${y2.toFixed(0)}`; };
   const d = [240, 178, 118].flatMap((r) => [arc(r, -1), arc(r, 1)]).join(""), shape = (w) => `<path d="${d}" fill="none" stroke-width="${w}"/><path d="M256 215V440" fill="none" stroke-width="${w + 8}"/><circle cx="256" cy="215" r="${w > 40 ? 78 : 55}" stroke="none"/>`;
-  return `<svg viewBox="0 0 512 512" width="26" height="26" stroke-linecap="round"><g stroke="#fff" fill="#fff">${shape(78)}</g><g stroke="currentColor" fill="currentColor">${shape(36)}</g></svg>`;
-})();
+  return `<svg viewBox="-50 0 612 512" width="${size}" height="${Math.round((size * 512) / 612)}" stroke-linecap="round">${halo ? `<g stroke="#fff" fill="#fff">${shape(78)}</g>` : ""}<g stroke="currentColor" fill="currentColor">${shape(36)}</g></svg>`;
+}
+const GW_SVG = gwSvg(28);
+const gwIco = (size = 20) => { const e = el("span", { class: "gwico" }); e.innerHTML = gwSvg(size, false); return e; };
 const resIcon = (r) => L.divIcon({ className: "", html: `<div class="rpin" style="background:${resColor[r.statut]}">⚠</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
 const mapSel = {};           // candélabre sélectionné, par chantier (retrouvé en revenant sur la carte)
 let panelHook = null, mapOff = null, panelSub = null; // panelHook : la fiche est affichée dans le panneau de la carte
@@ -218,11 +220,35 @@ const refreshView = async () => { if (panelHook) await panelHook.refresh(); else
 
 function viewMap(c) {
   const app = $("#app");
-  let clustersOn = true, me = null, adding = false, draft = null, moving = false, movePos = null, full = false, selId = mapSel[c.id] && poleById(mapSel[c.id]) ? mapSel[c.id] : null, fitted = false;
+  let clustersOn = true, selMode = false, me = null, adding = false, draft = null, moving = false, movePos = null, full = false, selId = mapSel[c.id] && poleById(mapSel[c.id]) ? mapSel[c.id] : null, fitted = false;
   const legendCount = el("span", {});
   const legend = el("div", { class: "legend maplegend" },
     el("span", {}, el("i", { class: "dot s0" }), "À faire"), el("span", {}, el("i", { class: "dot s1" }), "En cours"), el("span", {}, el("i", { class: "dot s2" }), "Terminé"),
-    el("span", {}, el("i", { class: "dot", style: "background:#c0392b" }), "Réserve"), el("span", {}, "📡 Gateway"), legendCount);
+    el("span", {}, el("i", { class: "dot", style: "background:#c0392b" }), "Réserve"), el("span", {}, gwIco(18), "Gateway"), legendCount);
+  /* Sélection multiple (lasso) */
+  const picked = new Set();
+  const selbar = el("div", { class: "selbar", hidden: true });
+  const updSel = () => selbar.replaceChildren(el("b", {}, `${picked.size} sélectionné(s)`),
+    el("button", { type: "button", class: "small", onclick: () => { for (const p of polesOf(c.id)) if (hasPos(p) && poleMatches(c, p, filtOf(c))) picked.add(p.id); updSel(); draw(); } }, "Tout (filtrés)"),
+    el("button", { type: "button", class: "small", onclick: () => { picked.clear(); updSel(); draw(); } }, "Vider"),
+    el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => exportCsv(c, new Set(picked)) }, "📊 CSV"),
+    el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => exportPdf(c, new Set(picked)) }, "🧾 PDF"),
+    el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => exportJson(c, new Set(picked)) }, "{ } JSON"),
+    el("button", { type: "button", class: "small", onclick: () => setSelMode(false) }, "✕ Terminer"));
+  const togglePick = (id) => { if (picked.has(id)) picked.delete(id); else picked.add(id); updSel(); draw(); };
+  function applyGestures() {
+    if (!map) return;
+    if (map.gestureHandling) { if (full || selMode) map.gestureHandling.disable(); else map.gestureHandling.enable(); }
+    if (selMode) map.dragging.disable(); else if (full || !map.gestureHandling) map.dragging.enable();
+  }
+  function setSelMode(v) {
+    selMode = v; selbar.hidden = !v; btnSel.classList.toggle("on", v); mv.classList.toggle("selmode", v);
+    if (v) { setAdding(false); if (moving) endMove(false); updSel(); toast("Entoure les points au doigt (ou touche-les un par un)", 3500); }
+    else { picked.clear(); if (lassoLine) { lassoLine.remove(); lassoLine = null; } }
+    applyGestures(); draw();
+  }
+  let lassoLine = null, suppressClick = false;
+  const inPoly = (pt, poly) => { let ins = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) ins = !ins; } return ins; };
   const setAdding = (v) => { if (v && moving) endMove(false); adding = v; btnAdd.classList.toggle("on", v); banner.hidden = !v; mapEl.classList.toggle("adding", v); if (!v && draft) { draft.remove(); draft = null; } };
   const banner = el("div", { class: "addbanner", hidden: true }, "Touche la carte à l’endroit exact du point (tu pourras le déplacer)", el("button", { type: "button", class: "small", onclick: () => setAdding(false) }, "Annuler"));
   const moveBanner = el("div", { class: "addbanner", hidden: true }, "Fais glisser le point (ou touche la carte) à sa bonne position",
@@ -246,6 +272,7 @@ function viewMap(c) {
   const ICO = {
     layers: '<path d="M12 3 2 8.5l10 5.5 10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/>',
     filter: '<path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z"/>',
+    lasso: '<ellipse cx="11" cy="9" rx="8" ry="5.5"/><path d="M6.8 13.2c-1.4 2-1 4.2 1.2 5.2 1.8.8 3.4.2 3.4-1.1 0-1-1-1.5-1.8-1"/>',
     full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
     exit: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
     hatch: '<circle cx="12" cy="12" r="9"/><clipPath id="hc"><circle cx="12" cy="12" r="9"/></clipPath><g clip-path="url(#hc)" stroke-width="1.6"><path d="M-2 14 14-2M-2 20 20-2M0 26 26 0M6 26 26 6M12 26 26 12"/></g>',
@@ -259,6 +286,7 @@ function viewMap(c) {
   });
   const cluState = () => { btnClu.classList.toggle("on", clustersOn); btnClu.title = clustersOn ? "Grappes activées (toucher pour dégrouper)" : "Grappes désactivées (toucher pour regrouper)"; };
   cluState();
+  const btnSel = cbtn("lasso", "Sélection multiple : entoure des points au doigt/souris (pour exporter seulement ceux-là)", () => setSelMode(!selMode));
   const btnFull = cbtn("full", "Plein écran", () => setFull(!full));
   const btnFilt = cbtn("filter", "Filtres", () => { filtBox.hidden = !filtBox.hidden; layMenu.hidden = true; });
   const btnLay = cbtn("layers", "Fond de carte", () => { fillLay(); layMenu.hidden = !layMenu.hidden; filtBox.hidden = true; });
@@ -281,7 +309,7 @@ function viewMap(c) {
         map.setView([pos.lat, pos.lng], Math.max(map.getZoom(), 19));
       } catch (e) { toast("⚠️ " + e.message, 5000); }
     } }, "📍 Ma position"));
-  mv.append(tools, el("div", { class: "mapbody" }, el("div", { class: "mapframe" }, mapEl, banner, moveBanner, legend), split, panel));
+  mv.append(tools, el("div", { class: "mapbody" }, el("div", { class: "mapframe" }, mapEl, banner, moveBanner, selbar, legend), split, panel));
   app.append(mv);
 
   /* Taille : la carte occupe tout l'écran restant (ou tout l'écran en plein écran) */
@@ -290,7 +318,7 @@ function viewMap(c) {
     if (full) mv.style.height = ""; else mv.style.height = Math.max(360, window.innerHeight - mv.getBoundingClientRect().top - 10) + "px";
     map.invalidateSize();
   };
-  const setFull = (v) => { full = v; mv.classList.toggle("full", v); document.body.classList.toggle("mapfull", v); if (map && map.gestureHandling) { if (v) map.gestureHandling.disable(); else map.gestureHandling.enable(); }
+  const setFull = (v) => { full = v; mv.classList.toggle("full", v); document.body.classList.toggle("mapfull", v); applyGestures();
     btnFull.innerHTML = svg(v ? "exit" : "full"); btnFull.title = v ? "Quitter le plein écran" : "Plein écran"; fit(); setTimeout(fit, 80); };
   window.addEventListener("resize", fit); window.addEventListener("orientationchange", fit);
   document.body.classList.add("mapwide");
@@ -309,13 +337,35 @@ function viewMap(c) {
   const setBase = (k) => { curBase = k; for (const x of BASES) { if (x.k === k) x.layer.addTo(map); else if (map.hasLayer(x.layer)) map.removeLayer(x.layer); } try { localStorage.setItem("sc-map-base", k); } catch {} };
   const fillLay = () => { layMenu.replaceChildren(...BASES.map((x) => el("button", { type: "button", class: x.k === curBase ? "on" : "", onclick: () => { setBase(x.k); layMenu.hidden = true; } }, (x.k === curBase ? "● " : "○ ") + x.label))); };
   const MapCtl = L.Control.extend({ options: { position: "topright" }, onAdd() {
-    const box = el("div", { class: "leaflet-bar layerctl" }, btnLay, btnFilt, btnClu, btnFull, layMenu, filtBox);
+    const box = el("div", { class: "leaflet-bar layerctl" }, btnLay, btnFilt, btnSel, btnClu, btnFull, layMenu, filtBox);
     L.DomEvent.disableClickPropagation(box); L.DomEvent.disableScrollPropagation(box);
     map.on("click", () => { layMenu.hidden = true; filtBox.hidden = true; });
     return box;
   } });
   filtBox.append(filterPanel(c, filtChanged));
   setBase(curBase); new MapCtl().addTo(map);
+  mapEl.addEventListener("click", (e) => { if (suppressClick) { suppressClick = false; e.stopPropagation(); } }, true);
+  mapEl.addEventListener("pointerdown", (e) => {
+    if (!selMode || e.button > 0 || e.target.closest(".leaflet-control")) return;
+    const r = mapEl.getBoundingClientRect(), pts = [[e.clientX - r.left, e.clientY - r.top]]; let moved = false;
+    const move = (ev) => {
+      pts.push([ev.clientX - r.left, ev.clientY - r.top]);
+      if (!moved && Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]) < 10) return;
+      moved = true;
+      const ll = pts.map(([x, y]) => map.containerPointToLatLng([x, y]));
+      if (!lassoLine) lassoLine = L.polygon(ll, { color: "#150058", weight: 2, dashArray: "6 5", fillColor: "#E1843A", fillOpacity: 0.18, interactive: false }).addTo(map); else lassoLine.setLatLngs(ll);
+    };
+    const up = (ev) => {
+      document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up); document.removeEventListener("pointercancel", up);
+      if (lassoLine) { lassoLine.remove(); lassoLine = null; }
+      if (!moved || pts.length < 4 || ev.type === "pointercancel") return;
+      suppressClick = true; setTimeout(() => { suppressClick = false; }, 80);
+      const ff = filtOf(c); let n = 0;
+      for (const p of polesOf(c.id)) if (hasPos(p) && poleMatches(c, p, ff)) { const q = map.latLngToContainerPoint([+p.lat, +p.lng]); if (inPoly([q.x, q.y], pts) && !picked.has(p.id)) { picked.add(p.id); n++; } }
+      updSel(); draw(); if (!n) toast("Aucun nouveau point dans la zone", 2000);
+    };
+    document.addEventListener("pointermove", move); document.addEventListener("pointerup", up); document.addEventListener("pointercancel", up);
+  });
   const layer = L.layerGroup().addTo(map);   // point sélectionné / en déplacement, toujours visible seul
   const cluster = L.markerClusterGroup({ maxClusterRadius: 40, spiderfyOnMaxZoom: true, zoomToBoundsOnClick: true, showCoverageOnHover: false, animate: false, animateAddingMarkers: false,
     iconCreateFunction: (cl) => { const n = cl.getChildCount(); return L.divIcon({ className: "", html: `<div class="clu">${n}</div>`, iconSize: [38, 38], iconAnchor: [19, 19] }); } }).addTo(map);
@@ -330,8 +380,8 @@ function viewMap(c) {
     for (const p of wp) {
       const pr = progress(c, p), m = p.code.match(/(\d+)$/), short = m ? m[1].slice(-3) : p.code.slice(0, 3), nres = openReserves(reservesOfPole(p.id)).length, sel = p.id === selId;
       const mv0 = sel && moving, ll = mv0 && movePos ? [movePos.lat, movePos.lng] : [+p.lat, +p.lng];
-      const mk = L.marker(ll, { draggable: !!mv0, zIndexOffset: sel ? 1000 : 0, icon: L.divIcon({ className: "", html: `<div class="pin s${pr.status}${p.gw ? " hasgw" : ""}${nres ? " hasres" : ""}${sel ? " sel" : ""}">${short}${p.gw ? `<span class="gwbadge">${GW_SVG}</span>` : ""}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
-      mk.addTo(sel || mv0 || !clustersOn ? layer : cluster).bindTooltip(`${p.gw ? "📡 " : ""}${p.code}${p.agl ? " · " + p.agl : ""}${p.gwId ? " · GW " + p.gwId : ""}${p.modele ? " · " + p.modele : ""} — ${pr.pct} %${nres ? " · ⚠️ " + nres + " réserve(s)" : ""}`).on("click", () => { if (!adding && !moving) select(p.id); });
+      const mk = L.marker(ll, { draggable: !!mv0, zIndexOffset: sel ? 1000 : 0, icon: L.divIcon({ className: "", html: `<div class="pin s${pr.status}${p.gw ? " hasgw" : ""}${picked.has(p.id) ? " chk" : ""}${nres ? " hasres" : ""}${sel ? " sel" : ""}">${short}${p.gw ? `<span class="gwbadge">${GW_SVG}</span>` : ""}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
+      mk.addTo(sel || mv0 || !clustersOn ? layer : cluster).bindTooltip(`${p.gw ? "📡 " : ""}${p.code}${p.agl ? " · " + p.agl : ""}${p.gwId ? " · GW " + p.gwId : ""}${p.modele ? " · " + p.modele : ""} — ${pr.pct} %${nres ? " · ⚠️ " + nres + " réserve(s)" : ""}`).on("click", () => { if (selMode) return togglePick(p.id); if (!adding && !moving) select(p.id); });
       if (mv0) mk.on("dragend", () => { movePos = mk.getLatLng(); });
       pts.push([+p.lat, +p.lng]);
     }
@@ -691,17 +741,22 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
   /* Gateway : seul l'administrateur désigne les candélabres qui recevront une GW */
   if (isAdmin()) app.append(el("div", { class: "card gwcard" }, el("label", { class: "check" }, el("input", { type: "checkbox", checked: !!p.gw, onchange: async (e) => {
     p.gw = e.target.checked; await savePole(p); toast(p.gw ? "📡 Gateway prévue sur ce candélabre" : "Gateway retirée de ce candélabre"); if (host) refreshView(); else rerender();
-  } }), el("b", {}, "📡 Une gateway (GW) est à poser sur ce candélabre")), el("p", { class: "hint" }, "Réservé à l’administrateur. Une étape « Gateway » (entre le QR code et la Réception) apparaît alors dans la fiche, et une antenne s’ajoute au point sur la carte.")));
-  else if (p.gw) app.append(el("div", { class: "card gwcard" }, el("b", {}, "📡 Une gateway (GW) est à poser sur ce candélabre")));
+  } }), el("b", {}, gwIco(24), "Une gateway (GW) est à poser sur ce candélabre")), el("p", { class: "hint" }, "Réservé à l’administrateur. Une étape « Gateway » (entre le QR code et la Réception) apparaît alors dans la fiche, et une antenne s’ajoute au point sur la carte.")));
+  else if (p.gw) app.append(el("div", { class: "card gwcard" }, el("b", {}, gwIco(24), "Une gateway (GW) est à poser sur ce candélabre")));
 
   /* Étapes */
   const stepsBox = el("div", { class: "steps" });
   stepsOf(c, p).forEach((st, i) => {
-    const s = stepState(p, st.id), done = stepDone(p, st), isGw = st.kind === "gw";
+    const s = stepState(p, st.id), done = stepDone(p, st), isGw = st.kind === "gw", hasCode = st.kind === "qr" || isGw;
+    const codeVal = isGw ? p.gwId : st.kind === "qr" ? p.agl : "", validFn = isGw ? gwValid : aglValid;
+    const bad = hasCode && !!codeVal && !validFn(codeVal);   // numéro présent mais au mauvais format
+    const goodManual = hasCode && !!codeVal && validFn(codeVal);
     const thumbs = el("div", { class: "photos" }, ...s.photoIds.map((id) => byId.get(id)).filter(Boolean).map((ph) =>
       photoThumb(ph, `${p.code} · ${st.label} · ${frDate(ph.date)}${ph.auteur ? " · " + ph.auteur : ""}${ph.lat !== "" ? " · " + ph.lat + ", " + ph.lng : ""}`, async () => {
         if (!confirm("Supprimer cette photo ?")) return;
-        await deletePhoto(ph); await savePole(p); refreshView();
+        await deletePhoto(ph); reconcilePole(p);
+        if (!s.photoIds.length && !(hasCode && validFn(codeVal || ""))) s.checked = false; // plus de photo : l'étape n'est plus réalisée
+        await savePole(p); refreshView();
       })));
     const K = isGw ? { key: "gwId", srcKey: "gwSrc", label: "N° GW (EUI) lu sur le QR code", ph: "EUI… (rempli automatiquement après la photo du QR)", read: handleGw, dupMsg: "GW déjà attribuée à" }
       : { key: "agl", srcKey: "aglSrc", label: "N° AGL lu sur le QR code", ph: "AGL… (rempli automatiquement après la photo du QR)", read: handleQr, dupMsg: "N° déjà attribué à" };
@@ -715,9 +770,14 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
       el("label", {}, K.label, el("input", { class: "agl", value: p[K.key] || "", placeholder: K.ph, autocapitalize: "characters", onchange: async (e) => {
         p[K.key] = e.target.value.trim().toUpperCase(); e.target.value = p[K.key]; p[K.srcKey] = p[K.key] ? "manuel" : ""; showSrc();
         const dup = p[K.key] && polesOf(c.id).find((x) => x.id !== p.id && x[K.key] === p[K.key]); if (dup) toast(`⚠️ ${K.dupMsg} ${dup.code}`);
-        await savePole(p);
+        if (p[K.key] && validFn(p[K.key])) { if (!s.checked) { s.checked = true; s.date = nowIso(); s.auteur = getAuteur(); toast("✅ Format valide : étape marquée réalisée"); } }
+        else if (p[K.key]) toast("⚠️ Format inattendu : vérifie le numéro", 4000);
+        await savePole(p); refreshView();
       } })),
       srcEl,
+      bad ? el("div", { class: "fmt-warn" }, el("span", { class: "warnico" }, "⚠"), isGw ? " Format inattendu : 16 caractères (chiffres et lettres A–F), ex. 7076FF0091010014. Vérifie le numéro (ou corrige-le)."
+        : " Format inattendu : « AGL » suivi de 11 chiffres, ex. AGL00000000001. Vérifie le numéro (ou corrige-le).")
+        : goodManual ? el("div", { class: "fmt-ok" }, "✓ format valide") : null,
       el("div", { class: "btns" }, s.photoIds.length ? el("button", { type: "button", class: "small", onclick: async () => {
         const m = byId.get(s.photoIds[s.photoIds.length - 1]); const b = m && await getPhotoBlob(m, true).catch(() => null);
         if (!b) return toast("Photo non disponible sur ce téléphone");
@@ -727,13 +787,13 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
         : "Prends le QR code en photo : le numéro est lu et inscrit ici (si le QR est illisible, le texte imprimé est lu par OCR). Tu peux aussi le corriger à la main.")) : null;
     const camera = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; addPhotos(p, c, st, f); } });
     const gallery = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; addPhotos(p, c, st, f); } });
-    stepsBox.append(el("div", { class: "step" + (done ? " done" : "") },
-      el("div", { class: "step-head" }, el("div", {}, el("b", {}, isGw ? `${i + 1}. 📡 ${st.label}` : `${i + 1}. ${st.label}`), el("div", { class: "step-hint" }, (st.hint || "") + (st.photoRequired === false ? " (photo facultative)" : ""))),
-        el("span", { class: `badge s${done ? 2 : 0}` }, done ? "✓ Réalisé" : "À faire")),
+    stepsBox.append(el("div", { class: "step" + (bad ? " warn" : done ? " done" : "") },
+      el("div", { class: "step-head" }, el("div", {}, el("b", {}, `${i + 1}. `, isGw ? gwIco(18) : null, isGw ? " " + st.label : st.label), el("div", { class: "step-hint" }, (st.hint || "") + (st.photoRequired === false ? " (photo facultative)" : ""))),
+        bad ? el("span", { class: "badge warn" }, "⚠ À vérifier") : el("span", { class: `badge s${done ? 2 : 0}` }, done ? "✓ Réalisé" : "À faire")),
       aglBox, thumbs,
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: () => camera.click() }, "📷 Prendre une photo"),
         el("button", { type: "button", class: "small", onclick: () => gallery.click() }, "🖼️ Galerie"), camera, gallery),
-      st.photoRequired === false ? el("label", { class: "check" }, el("input", { type: "checkbox", checked: !!s.checked, onchange: async (e) => { s.checked = e.target.checked; if (s.checked && !s.date) { s.date = nowIso(); s.auteur = getAuteur(); } await savePole(p); refreshView(); } }), "Marquer comme réalisé") : null,
+      el("label", { class: "check" }, el("input", { type: "checkbox", checked: !!s.checked || s.photoIds.length > 0, disabled: s.photoIds.length > 0, onchange: async (e) => { s.checked = e.target.checked; if (s.checked && !s.date) { s.date = nowIso(); s.auteur = getAuteur(); } await savePole(p); refreshView(); } }), s.photoIds.length ? "Réalisé (coché automatiquement avec la photo)" : "Marquer comme réalisé"),
       el("textarea", { placeholder: "Commentaire (facultatif)", value: s.comment || "", onchange: async (e) => { s.comment = e.target.value; await savePole(p); } }),
       s.date ? el("div", { class: "step-meta" }, `Dernière mise à jour : ${frDate(s.date)}${s.auteur ? " par " + s.auteur : ""}`) : null));
   });
