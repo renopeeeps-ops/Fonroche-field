@@ -24,7 +24,7 @@ async function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   const app = $("#app"); app.replaceChildren();
   try {
-    if (parts[0] === "users") return Auth.isSuper && Auth.on ? viewUsers() : viewHome();
+    if (parts[0] === "users") return Auth.canCreate && Auth.on ? viewUsers() : viewHome();
     if (parts[0] === "c" && chantierById(parts[1])) return roleOf(chantierById(parts[1])) ? viewChantier(chantierById(parts[1]), parts[2] || "map") : viewHome();
     if (parts[0] === "p" && poleById(parts[1])) return polesOf(poleById(parts[1]).chantierId).some((x) => x.id === parts[1]) ? await viewPole(poleById(parts[1])) : viewHome();
     if (parts[0] === "r" && reserveById(parts[1])) return viewReserve(reserveById(parts[1]));
@@ -124,12 +124,12 @@ function viewHome() {
   panel.hidden = !dashOpen;
   if (myChantiers().length) { drawPanel(); app.append(trigger, panel, dash); drawDash(); }
   else app.append(el("div", { class: "section-title" }, "Sélection des chantiers / Tableau de bord"));
-  app.append(el("div", { class: "btns" }, ...(Auth.isSuper ? [
+  app.append(el("div", { class: "btns" }, ...(Auth.canCreate ? [
     el("button", { class: "primary", type: "button", onclick: async () => {
-      const c = newChantier(); await saveChantier(c); chantiers.push(c); go(`#/c/${c.id}/infos`);
+      const c = claimChantier(newChantier()); await saveChantier(c); chantiers.push(c); go(`#/c/${c.id}/infos`);
     } }, "＋ Nouveau chantier"),
     el("button", { type: "button", onclick: () => fileIn.click() }, "⬆️ Importer une structure (JSON)"), fileIn] : []),
-    Auth.on && Auth.isSuper ? el("a", { href: "#/users" }, el("button", { type: "button" }, "👥 Utilisateurs")) : null));
+    Auth.on && Auth.canCreate ? el("a", { href: "#/users" }, el("button", { type: "button" }, "👥 Utilisateurs")) : null));
   if (!myChantiers().length) {
     app.append(el("div", { class: "card empty" }, el("p", {}, "Aucun chantier pour l’instant."),
       el("p", { class: "hint" }, Auth.isSuper ? "Crée un chantier, ajoute ses candélabres, puis prends les photos de chaque étape de pose." : "Aucun chantier ne t’est affecté pour l’instant : demande à ton administrateur de t’ajouter à un chantier et de t’affecter des candélabres.")));
@@ -539,10 +539,10 @@ function viewInfos(c) {
   app.append(el("div", { class: "card" }, el("h2", {}, "Informations du chantier"),
     el("div", { class: "grid" },
       field("Nom de l’opération", "nom", "text", { placeholder: "ex. Opération 2026 – Pont-du-Casse" }), field("Client", "client"), field("Commune", "commune"),
-      field("Poseur / entreprise titulaire", "poseur"), field("Début prévisionnel", "debut", "date"), field("Fin prévisionnelle", "fin", "date"),
+      field("Installateur / entreprise titulaire", "poseur"), field("Début prévisionnel", "debut", "date"), field("Fin prévisionnelle", "fin", "date"),
       field("Nombre de candélabres à installer", "prevu", "number", { min: 0, inputmode: "numeric" }))));
 
-  /* Équipe : qui travaille sur ce chantier (administrateurs de chantier et poseurs) */
+  /* Équipe : qui travaille sur ce chantier (administrateurs de chantier et installateurs) */
   const teamBox = el("div", { class: "card" });
   const drawTeam = () => {
     teamBox.replaceChildren(el("h2", {}, "👥 Équipe du chantier"));
@@ -553,15 +553,16 @@ function viewInfos(c) {
       const n = poles.filter((p) => p.chantierId === c.id && (p.assign || []).includes(id)).length;
       teamBox.append(el("div", { class: "member" }, el("div", {}, el("b", {}, userName(id)), el("div", { class: "hint" }, `${(userById(id) || {}).email || ""} · ${n} candélabre(s) affecté(s)`)),
         el("select", { onchange: async (e) => { await setMember(c, id, e.target.value); toast("Rôle modifié"); } },
-          el("option", { value: "poseur", selected: c.members[id] === "poseur" }, "Poseur"), el("option", { value: "admin", selected: c.members[id] === "admin" }, "Administrateur du chantier")),
+          el("option", { value: "poseur", selected: c.members[id] === "poseur" }, "Installateur"), el("option", { value: "admin", selected: c.members[id] === "admin" }, "Administrateur du chantier")),
         el("button", { type: "button", class: "small danger", onclick: async () => { if (!confirm(`Retirer ${userName(id)} du chantier ?`)) return; await setMember(c, id, ""); drawTeam(); } }, "Retirer")));
+      if (!Auth.isSuper) { const row = teamBox.lastChild, sl = row.querySelector("select"); if (c.members[id] === "admin") { sl.disabled = true; row.querySelector("button").hidden = id === Auth.uid || true; } else sl.querySelector('option[value="admin"]').remove(); }
     }
-    const free = users.filter((u) => !(c.members || {})[u.id] && u.role !== "super");
+    const free = manageableUsers().filter((u) => !(c.members || {})[u.id] && u.role !== "super");
     const sel = el("select", {}, el("option", { value: "" }, free.length ? "— choisir une personne —" : "(aucune autre personne : crée des comptes via 👥 Utilisateurs)"), ...free.map((u) => el("option", { value: u.id }, `${u.nom || u.email} (${u.email})`)));
-    const role = el("select", {}, el("option", { value: "poseur" }, "Poseur"), el("option", { value: "admin" }, "Administrateur du chantier"));
+    const role = el("select", {}, el("option", { value: "poseur" }, "Installateur"), ...(Auth.isSuper ? [el("option", { value: "admin" }, "Administrateur du chantier")] : []));
     teamBox.append(el("div", { class: "grid", style: "margin-top:10px" }, el("label", {}, "Ajouter", sel), el("label", {}, "Rôle", role)),
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: async () => { if (!sel.value) return toast("Choisis une personne"); await setMember(c, sel.value, role.value); toast("Ajouté à l’équipe"); drawTeam(); } }, "＋ Ajouter à l’équipe")),
-      el("p", { class: "hint" }, "Un poseur ne voit que les candélabres qui lui sont affectés (fiche du candélabre, ou sélection au lasso sur la carte). Un administrateur voit tout le chantier."));
+      el("p", { class: "hint" }, "Un installateur ne voit que les candélabres qui lui sont affectés (fiche du candélabre, ou sélection au lasso sur la carte). Un administrateur voit tout le chantier." + (Auth.isSuper ? "" : " Seul un super-administrateur peut nommer un administrateur de chantier.")));
   };
   drawTeam(); app.append(teamBox);
 
@@ -617,7 +618,7 @@ function viewInfos(c) {
             if (!confirm(`Supprimer l’étape « ${st.label} » ?\nLes photos déjà prises restent enregistrées mais ne comptent plus dans l’avancement.`)) return;
             c.etapes.splice(i, 1); await saveChantier(c); drawSteps();
           }, "aria-label": "Supprimer" }, "🗑️")),
-        el("input", { class: "full", value: st.hint || "", placeholder: "Photo attendue (aide pour le poseur)", oninput: upd("hint") }),
+        el("input", { class: "full", value: st.hint || "", placeholder: "Photo attendue (aide pour l’installateur)", oninput: upd("hint") }),
         el("label", { class: "check full" }, el("input", { type: "checkbox", checked: st.photoRequired !== false, onchange: upd("photoRequired") }), "Photo obligatoire pour valider l’étape"),
         st.kind === "qr" ? el("div", { class: "hint full" }, "🔳 Étape QR code : la photo est lue automatiquement pour récupérer le n° AGL.") : null));
     });
@@ -785,7 +786,7 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
   } }), el("b", {}, gwIco(24), "Une gateway (GW) est à poser sur ce candélabre")), el("p", { class: "hint" }, "Réservé à l’administrateur. Une étape « Gateway » (entre le QR code et la Réception) apparaît alors dans la fiche, et une antenne s’ajoute au point sur la carte.")));
   else if (p.gw) app.append(el("div", { class: "card gwcard" }, el("b", {}, gwIco(24), "Une gateway (GW) est à poser sur ce candélabre")));
 
-  /* Affectation : seuls les poseurs affectés voient ce candélabre */
+  /* Affectation : seuls les installateurs affectés voient ce candélabre */
   if (Auth.on && canAdmin(c)) {
     const team = Object.keys(c.members || {});
     app.append(el("div", { class: "card" }, el("b", {}, "👷 Affecté à"), team.length
@@ -872,7 +873,7 @@ function openViewer(url, caption) {
 
 /* =============================== UTILISATEURS (super-administrateur) =============================== */
 function viewUsers() {
-  setHeader("Utilisateurs", "Comptes et accès", "#/");
+  setHeader("Utilisateurs", Auth.isSuper ? "Comptes et accès" : "Comptes installateurs", "#/");
   const app = $("#app");
   const email = el("input", { type: "email", placeholder: "adresse e-mail", autocapitalize: "none", autocomplete: "off" });
   const nom = el("input", { placeholder: "Prénom Nom" });
@@ -880,17 +881,17 @@ function viewUsers() {
   const list = el("div");
   const draw = () => {
     list.replaceChildren();
-    for (const u of [...users].sort((a, b) => (a.nom || a.email || "").localeCompare(b.nom || b.email || "", "fr"))) {
+    for (const u of [...manageableUsers()].sort((a, b) => (a.nom || a.email || "").localeCompare(b.nom || b.email || "", "fr"))) {
       const mine = chantiers.filter((c) => c.members && c.members[u.id]);
       list.append(el("div", { class: "card user-card" },
         el("div", {}, el("b", {}, u.nom || "(sans nom)"), u.role === "super" ? el("span", { class: "badge s2", style: "margin-left:8px" }, "Super-admin") : null,
           el("div", { class: "hint" }, u.email || ""),
-          el("div", { class: "hint" }, mine.length ? mine.map((c) => `${c.nom || "Chantier"} (${c.members[u.id] === "admin" ? "admin" : "poseur"})`).join(" · ") : "Aucun chantier")),
+          el("div", { class: "hint" }, mine.length ? mine.map((c) => `${c.nom || "Chantier"} (${c.members[u.id] === "admin" ? "admin" : "installateur"})`).join(" · ") : "Aucun chantier")),
         el("div", { class: "btns" },
           el("button", { type: "button", class: "small", onclick: async () => { const n = prompt("Nom affiché :", u.nom || ""); if (n === null) return; u.nom = n.trim(); await Sync.saveUser(u); draw(); } }, "✏️ Nom"),
           el("button", { type: "button", class: "small", onclick: async () => { try { await Sync.resetPassword(u.email); toast("E-mail de réinitialisation envoyé à " + u.email, 4000); } catch (e) { toast("⚠️ " + (e.code || e.message)); } } }, "🔑 Nouveau mot de passe"),
-          u.id !== Auth.uid ? el("button", { type: "button", class: "small", onclick: async () => { if (!confirm(u.role === "super" ? "Retirer les droits de super-administrateur ?" : "Donner TOUS les droits (super-administrateur) à cette personne ?")) return; u.role = u.role === "super" ? "user" : "super"; await Sync.saveUser(u); draw(); } }, u.role === "super" ? "Retirer super-admin" : "Passer super-admin") : null,
-          u.id !== Auth.uid ? el("button", { type: "button", class: "small danger", onclick: async () => {
+          Auth.isSuper && u.id !== Auth.uid ? el("button", { type: "button", class: "small", onclick: async () => { if (!confirm(u.role === "super" ? "Retirer les droits de super-administrateur ?" : "Donner TOUS les droits (super-administrateur) à cette personne ?")) return; u.role = u.role === "super" ? "user" : "super"; await Sync.saveUser(u); draw(); } }, u.role === "super" ? "Retirer super-admin" : "Passer super-admin") : null,
+          Auth.isSuper && u.id !== Auth.uid ? el("button", { type: "button", class: "small danger", onclick: async () => {
             if (!confirm(`Supprimer l’accès de ${u.nom || u.email} ? Il sera retiré de tous les chantiers.\n(Pour effacer aussi son compte de connexion, supprime-le dans la console Firebase › Authentication.)`)) return;
             for (const c of mine) await setMember(c, u.id, ""); await Sync.deleteUser(u.id); toast("Utilisateur supprimé");
           } }, "Supprimer") : null)));
@@ -926,7 +927,7 @@ async function viewMe() {
     app.append(el("div", { class: "card" }, el("h2", {}, "🪪 Mon compte"),
       el("p", {}, el("b", {}, userName(Auth.uid)), ` · ${Sync.user.email || ""}`),
       el("p", { class: "hint" }, Auth.isSuper ? "Super-administrateur : accès à tous les chantiers et aux utilisateurs."
-        : mine.length ? "Mes chantiers : " + mine.map((c) => `${c.nom || "Chantier"} (${c.members[Auth.uid] === "admin" ? "administrateur" : "poseur"})`).join(", ") : "Aucun chantier affecté pour l’instant.")));
+        : mine.length ? "Mes chantiers : " + mine.map((c) => `${c.nom || "Chantier"} (${c.members[Auth.uid] === "admin" ? "administrateur" : "installateur"})`).join(", ") : "Aucun chantier affecté pour l’instant.")));
   }
   app.append(el("div", { class: "card" }, el("h2", {}, "🔄 Base partagée"),
     !Sync.enabled ? el("p", { class: "hint" }, "Non activée : renseigne la configuration Firebase dans js/core.js (voir README, étape « Base partagée »). Les données restent sur ce téléphone.")

@@ -35,12 +35,12 @@ const CONFIG = {
   /* Base partagée (Firebase) : colle ici la configuration de ton projet Firebase (voir README, étape « Base partagée »).
      Laisse apiKey vide = l'appli reste 100 % locale (comme l'étape 1). */
   firebase: {
-    apiKey: "AIzaSyCLruzH91JUSIu6xX6AXEzr9VXx0O-4HCY",
-    authDomain: "fonroche-field.firebaseapp.com",
-    projectId: "fonroche-field",
-    storageBucket: "fonroche-field.firebasestorage.app",
-    messagingSenderId: "734505139865",
-    appId: "1:734505139865:web:48f26d9fb237f965fe0208",
+    apiKey: "",
+    authDomain: "",
+    projectId: "",
+    storageBucket: "",
+    messagingSenderId: "",
+    appId: "",
   },
 
   /* Réserves */
@@ -156,17 +156,34 @@ const Auth = {
   get on() { return typeof Sync !== "undefined" && Sync.enabled && !!Sync.user; },
   get uid() { return typeof Sync !== "undefined" && Sync.user ? Sync.user.uid : ""; },
   get me() { return userById(this.uid) || null; },
+  get canCreate() { // super-admin, ou administrateur d'au moins un chantier : peut créer des chantiers et des comptes d'installateurs
+    return this.isSuper || (this.on && chantiers.some((c) => c.members && c.members[this.uid] === "admin"));
+  },
   get isSuper() {
-    if (!this.on) return true;
+    if (typeof Sync === "undefined" || !Sync.enabled) return true;
+    if (!this.on) return false;
     const mail = ((Sync.user && Sync.user.email) || "").toLowerCase();
     return (CONFIG.superAdmins || []).some((m) => String(m).toLowerCase() === mail) || (!!this.me && this.me.role === "super");
   },
 };
-function roleOf(c) { // "super" | "admin" | "poseur" | null
-  if (!c || !Auth.on || Auth.isSuper) return "super";
+function roleOf(c) { // "super" | "admin" | "poseur" (= installateur) | null
+  if (!c) return null;
+  if (typeof Sync === "undefined" || !Sync.enabled) return "super"; // mode local : tout est permis
+  if (!Auth.on) return null; // pas encore connecté : on n'affiche rien (évite le clignotement des boutons)
+  if (Auth.isSuper) return "super";
   return (c.members && c.members[Auth.uid]) || null;
 }
 const canAdmin = (c) => { const r = roleOf(c); return r === "super" || r === "admin"; };
+/* Comptes que la personne connectée a le droit de voir / gérer : tous pour un super-admin, sinon ceux qu'elle a créés ou qui sont sur ses chantiers */
+function manageableUsers() {
+  if (Auth.isSuper) return users;
+  const adm = chantiers.filter((c) => c.members && c.members[Auth.uid] === "admin");
+  return users.filter((u) => u.role !== "super" && (u.createdBy === Auth.uid || adm.some((c) => c.members[u.id])));
+}
+function claimChantier(c) { // le créateur (non super-admin) devient administrateur de son chantier
+  if (typeof Sync !== "undefined" && Sync.enabled && Auth.on && !Auth.isSuper) { c.members = { [Auth.uid]: "admin" }; c.memberIds = [Auth.uid]; }
+  return c;
+}
 const myChantiers = () => chantiers.filter((c) => roleOf(c));
 const polesOf = (cid) => {
   const all = poles.filter((p) => p.chantierId === cid);

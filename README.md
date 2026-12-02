@@ -1,6 +1,6 @@
 # Fonroche Field – suivi de pose : photos par étape, carte, QR AGL, réserves, base partagée
 
-Application web (PWA) pour les poseurs et les contrôleurs. Chaque chantier contient des candélabres ; chaque candélabre suit
+Application web (PWA) pour les installateurs et les contrôleurs. Chaque chantier contient des candélabres ; chaque candélabre suit
 5 étapes de pose (**Implantation → Massif → Candélabre → QR Code → Réception**) avec photo, date, auteur et GPS.
 Les **réserves** (points non conformes) se rattachent à un candélabre **ou** à un « autre point » libre (ex. dépose d'un ancien matériel).
 Tout est **partagé en direct** entre les téléphones (Firebase) ; les photos partent sur **Google Drive**. Fonctionne **sans réseau**.
@@ -16,8 +16,8 @@ Tout est **partagé en direct** entre les téléphones (Firebase) ; les photos p
    **✋ Déplacer** (en-tête de la fiche) : fais glisser le point sélectionné, ou touche la carte, puis **✅ Valider** pour enregistrer sa nouvelle position.
    Bouton **🛰️ Satellite IGN** : photographies aériennes de l'IGN, zoom jusqu'au niveau 21.
 6. **Réserves** (onglet du chantier, ou depuis une fiche candélabre, ou « ⚠️ Réserve ici » sur la carte) :
-   description, gravité (mineure / majeure / bloquante), poseur à qui elle revient, photos du **constat**, GPS pour un autre point.
-   Cycle : **Ouverte → Traitée** (le poseur ajoute ses photos de **correction**) **→ Validée** (le contrôleur clôture) ; on peut **rouvrir**. L'historique est conservé.
+   description, gravité (mineure / majeure / bloquante), installateur à qui elle revient, photos du **constat**, GPS pour un autre point.
+   Cycle : **Ouverte → Traitée** (l’installateur ajoute ses photos de **correction**) **→ Validée** (le contrôleur clôture) ; on peut **rouvrir**. L'historique est conservé.
 7. **Import CSV** (Chantier → ⚙️ → « Importer une liste de candélabres ») : choisis le fichier (export Excel en CSV ; séparateur `;` `,` ou tabulation et encodage détectés).
    L'appli repère les colonnes **identifiant, latitude, longitude, modèle, n° AGL** d'après leur titre (tu peux corriger dans la fenêtre), les **autres colonnes deviennent des champs supplémentaires**
    (adresse, puissance, zone, lot…). Ils s'affichent sur la fiche (modifiables), servent à **rechercher et filtrer** la liste, et sont dans le CSV et le JSON.
@@ -76,7 +76,7 @@ Active-le en collant ton **ID client OAuth** dans `js/core.js` (`googleClientId`
 
 - Ne vide pas les données du site tant que le bandeau orange affiche des fichiers en attente d'envoi.
 - Supprimer un chantier le supprime **chez tout le monde**. Supprimer un candélabre garde ses réserves comme « autre point ».
-- Tout le monde voit et modifie tout (pas encore de droits par poseur ni de notifications : étapes suivantes).
+- Tout le monde voit et modifie tout (pas encore de droits par installateur ni de notifications : étapes suivantes).
 - Hors connexion, la carte affiche les zones déjà consultées (max. 1500 tuiles gardées) ; les points restent visibles.
 - Les étapes se modifient dans l'appli (*Chantier → Étapes de pose* : renommer, réordonner, photo obligatoire ou non, ajouter, supprimer).
 
@@ -110,8 +110,8 @@ Chaque personne a **son compte** (e-mail + mot de passe), créé par un super-ad
 | Rôle | Accès |
 |---|---|
 | **Super-administrateur** | tous les chantiers, création/suppression de chantiers, écran 👥 Utilisateurs |
-| **Administrateur d'un chantier** | uniquement SES chantiers : onglet ⚙️ Chantier (paramétrage, import, équipe), tous les candélabres, gateway, exports |
-| **Poseur** | uniquement les candélabres qui lui sont **affectés** (photos, réserves) |
+| **Administrateur d'un chantier** | uniquement SES chantiers : onglet ⚙️ Chantier (paramétrage, import, équipe), tous les candélabres, gateway, exports. Peut **créer ses propres chantiers** et **créer des comptes d'installateurs** (écran 👥 Utilisateurs limité à ses comptes), mais **ne peut pas nommer d'administrateur ni de super-administrateur** |
+| **Installateur** | uniquement les candélabres qui lui sont **affectés** (photos, réserves) |
 
 ### Mise en place (une fois)
 1. **Firebase › Authentication › Sign-in method** : « E-mail/Mot de passe » activé (déjà fait pour la base partagée).
@@ -166,7 +166,7 @@ service cloud.firestore {
 
 ### Utilisation
 - **Créer un compte** : accueil › 👥 Utilisateurs › e-mail, nom, mot de passe provisoire › « Créer le compte » (transmets-lui l'e-mail et le mot de passe ; bouton 🔑 pour lui envoyer un lien de changement).
-- **Mettre quelqu'un sur un chantier** : chantier › ⚙️ Chantier › « Équipe du chantier » : choisir la personne + son rôle (Poseur ou Administrateur du chantier). Un administrateur de chantier peut aussi gérer l'équipe de SON chantier.
+- **Mettre quelqu'un sur un chantier** : chantier › ⚙️ Chantier › « Équipe du chantier » : choisir la personne + son rôle (Installateur ou Administrateur du chantier). Un administrateur de chantier peut aussi gérer l'équipe de SON chantier.
 - **Affecter des candélabres** : fiche du candélabre › « 👷 Affecté à », ou sur la carte : icône lasso › entourer les points › « 👷 Affecter ». Filtre « Affecté à » dans 🔎 Filtres.
 - Les chantiers existants n'ont pas d'équipe : seuls les super-administrateurs les voient tant que tu n'y as pas ajouté de monde.
 - Sans base partagée (mode local), il n'y a pas de comptes : tout est accessible, comme avant.

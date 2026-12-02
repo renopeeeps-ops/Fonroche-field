@@ -11,7 +11,7 @@ const resSel = (c, ids) => reservesOf(c.id).filter((r) => !ids || (r.poleId && i
 const selTag = (ids) => (ids ? ` - sélection ${ids.size} points` : "");
 function buildCsv(c, ids) {
   const esc = (v) => { v = v == null ? "" : String(v); return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  const head = ["Chantier", "Commune", "Client", "Poseur", "Candélabre", "N° AGL", "Source AGL", "Gateway prévue", "N° GW (EUI)", "Source GW", "Affecté à", ...fieldDefs(c).map((f) => f.label), "Latitude", "Longitude", "Avancement (%)", "Statut",
+  const head = ["Chantier", "Commune", "Client", "Installateur", "Candélabre", "N° AGL", "Source AGL", "Gateway prévue", "N° GW (EUI)", "Source GW", "Affecté à", ...fieldDefs(c).map((f) => f.label), "Latitude", "Longitude", "Avancement (%)", "Statut",
     ...allSteps(c).flatMap((st) => [`${st.label} - date`, `${st.label} - photos`]), "Réserves ouvertes", "Réserves (total)", "Notes"];
   const rows = [head];
   for (const p of polesSel(c, ids).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))) {
@@ -102,7 +102,7 @@ async function buildDossierPdf(c, setMsg, ids) {
   doc.setFont("helvetica", "bold").setFontSize(18).setTextColor(...INK).text("Dossier photographique", M + 42, y + 9);
   doc.setFontSize(12).setTextColor(...ORANGE).text(c.nom || "Chantier", M + 42, y + 16);
   doc.setFont("helvetica", "normal").setFontSize(9.5).setTextColor(...GREY);
-  const info = [["Commune", c.commune], ["Client", c.client], ["Poseur / entreprise", c.poseur],
+  const info = [["Commune", c.commune], ["Client", c.client], ["Installateur / entreprise", c.poseur],
     ["Période", [c.debut && frDate(c.debut), c.fin && frDate(c.fin)].filter(Boolean).join(" → ")], ["Édité le", frDate(today())]];
   let iy = y + 22;
   for (const [k, v] of info) if (v) { doc.text(`${k} : ${v}`, M + 42, iy); iy += 4.8; }
@@ -254,6 +254,7 @@ async function importStructure(file) {
   if (!data || data.app !== "suivi-chantier" || !data.chantier) throw new Error("fichier non reconnu");
   const c = Object.assign(newChantier(), data.chantier, { id: uid(), drive: { folderName: "", files: {} }, created: Date.now() });
   c.etapes = (data.chantier.etapes || CONFIG.etapes).map((e) => ({ id: uid(), label: e.label, hint: e.hint || "", photoRequired: e.photoRequired !== false, ...(e.kind ? { kind: e.kind } : {}) }));
+  c.members = {}; c.memberIds = []; claimChantier(c);
   await saveChantier(c); chantiers.push(c);
   for (const x of data.candelabres || []) { const p = Object.assign(newPole(c.id, x.code), { agl: x.agl || "", gw: !!x.gw, gwId: x.gwId || "", modele: x.modele || "", extra: x.extra || {}, lat: x.lat ?? "", lng: x.lng ?? "", notes: x.notes || "" }); await savePole(p); poles.push(p); }
   return c;

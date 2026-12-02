@@ -95,7 +95,7 @@ async function viewReserveNew(c, poleId, qLat, qLng, host = null) {
   const lat = el("input", { inputmode: "decimal", placeholder: "Latitude" }), lng = el("input", { inputmode: "decimal", placeholder: "Longitude" });
   const grav = el("select", {}, ...CONFIG.gravites.map((g) => el("option", { value: g }, g))); grav.value = "Majeure";
   const desc = el("textarea", { placeholder: "Décris le défaut constaté (ce qui n’est pas conforme, ce qu’il faut reprendre…)" });
-  const assigne = el("input", { value: c.poseur || "", placeholder: "Poseur / entreprise qui doit reprendre" });
+  const assigne = el("input", { value: c.poseur || "", placeholder: "Installateur / entreprise qui doit reprendre" });
   const secPole = el("div", { class: "full" }, el("label", {}, "Candélabre concerné", sel));
   const secAutre = el("div", { class: "full" }, el("label", {}, "Intitulé du point", titre), el("label", { style: "margin-top:8px" }, "Position GPS", el("div", { class: "row" }, lat, lng)),
     el("div", { class: "btns" }, el("button", { type: "button", onclick: async () => {
@@ -197,7 +197,7 @@ function viewReserve(r, host = null) {
     el("button", { type: "button", onclick: () => setStatut(r, "ouverte", "Rouverte – correction insuffisante") }, "↩️ Rouvrir"));
   if (r.statut === "validee") acts.append(el("button", { type: "button", onclick: () => setStatut(r, "ouverte", "Rouverte") }, "↩️ Rouvrir la réserve"));
   app.append(el("div", { class: "card" }, el("h2", {}, "Suivi"), acts,
-    el("p", { class: "hint" }, "Le poseur traite la réserve (photo de correction) ; le contrôleur la valide. Tout le monde voit l’état en direct.")));
+    el("p", { class: "hint" }, "L’installateur traite la réserve (photo de correction) ; le contrôleur la valide. Tout le monde voit l’état en direct.")));
 
   /* Photos */
   for (const [phase, title] of [["constat", "📷 Photos du constat"], ["correction", "🔧 Photos de la correction"]]) {

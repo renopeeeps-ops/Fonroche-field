@@ -175,7 +175,7 @@ const Sync = (() => {
     const a2 = sec.auth();
     const cred = await a2.createUserWithEmailAndPassword(email, password);
     const uid = cred.user.uid; await a2.signOut();
-    await db.collection("users").doc(uid).set({ id: uid, email, nom, role: "user", updated: Date.now() });
+    await db.collection("users").doc(uid).set({ id: uid, email, nom, role: "user", createdBy: user.uid, updated: Date.now() }); // un compte créé ici est toujours un simple utilisateur
     return uid;
   }
   const saveUser = (u) => db.collection("users").doc(u.id).set({ ...u, updated: Date.now() }, { merge: true });
