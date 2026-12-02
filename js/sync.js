@@ -122,13 +122,19 @@ const Sync = (() => {
     (snap) => { chain = chain.then(() => handle(name, snap, soft)).catch((e) => console.error("Synchro", e)); },
     (err) => { console.warn("Écoute", name, err); errMsg = err && err.code || "erreur"; badge();
       if (err && err.code === "permission-denied") toast("⚠️ Accès refusé par la base : vérifie les règles Firebase (README) et ton compte", 6000); });
+  /* Fiche personnelle ; le tout premier compte devient super-administrateur */
+  async function ensureProfile() {
+    try {
+      const all = await db.collection("users").get({ source: "server" });
+      if (all.docs.some((d) => d.id === user.uid)) return;
+      const first = !all.docs.some((d) => d.data().role === "super");
+      await db.collection("users").doc(user.uid).set({ email: user.email || "", nom: prettyName(user.email), role: first ? "super" : "user" });
+      toast(first ? "✅ Compte super-administrateur créé" : "✅ Compte enregistré", 3500);
+    } catch (e) { console.warn("Fiche utilisateur", e); toast("⚠️ Profil non créé (" + ((e && e.code) || "erreur") + ") : vérifie les règles Firestore et ta connexion", 8000); }
+  }
   /* Annuaire des utilisateurs (lisible par tout compte connecté) */
   function listenUsers() {
     db.collection("users").onSnapshot((snap) => {
-      if (!snap.metadata.fromCache && user && !snap.docs.some((d) => d.id === user.uid)) { // premier passage : fiche perso ; le tout premier compte devient super-administrateur
-        const first = !snap.docs.some((d) => d.data().role === "super");
-        db.collection("users").doc(user.uid).set({ email: user.email || "", nom: prettyName(user.email), role: first ? "super" : "user" }).catch((e) => console.warn("Fiche utilisateur", e && e.code));
-      }
       for (const ch of snap.docChanges()) {
         if (ch.type === "removed") users = users.filter((u) => u.id !== ch.doc.id);
         else { const d = ch.doc.data(); d.id = ch.doc.id; const i = users.findIndex((u) => u.id === d.id); if (i >= 0) users[i] = d; else users.push(d); }
@@ -191,9 +197,11 @@ const Sync = (() => {
     hideLogin();
     const email = el("input", { type: "email", placeholder: "adresse e-mail", autocomplete: "username", inputmode: "email", autocapitalize: "none" });
     const pass = el("input", { type: "text", placeholder: "mot de passe", autocomplete: "current-password", autocapitalize: "none", autocorrect: "off", spellcheck: "false" });
-    const eye = el("button", { type: "button", class: "eye", title: "Masquer le mot de passe", "aria-label": "Masquer le mot de passe" }, "🙈");
+    const IC_ON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+    const IC_OFF = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></svg>';
+    const eye = el("button", { type: "button", class: "eye", title: "Masquer le mot de passe", "aria-label": "Masquer le mot de passe" }); eye.innerHTML = IC_ON;
     let shown = true;
-    eye.addEventListener("click", () => { shown = !shown; pass.type = shown ? "text" : "password"; eye.textContent = shown ? "🙈" : "👁"; eye.title = shown ? "Masquer le mot de passe" : "Afficher le mot de passe"; });
+    eye.addEventListener("click", () => { shown = !shown; pass.type = shown ? "text" : "password"; eye.innerHTML = shown ? IC_ON : IC_OFF; eye.title = shown ? "Masquer le mot de passe" : "Afficher le mot de passe"; });
     const err = el("p", { class: "login-err" }, msg || "");
     try { email.value = localStorage.getItem("sc-sync-email") || ""; } catch {}
     const submit = async () => {
@@ -243,6 +251,7 @@ const Sync = (() => {
       if (user) {
         hideLogin();
         if (!started) { started = true; listenUsers(); }
+        ensureProfile();
         purgeIfOtherUser().then(() => { rescope(); catchUp(false); });
         track(db.waitForPendingWrites());
         const w = $("#syncUser"); if (w) w.textContent = user.email || "";
