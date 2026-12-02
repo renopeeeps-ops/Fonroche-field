@@ -11,12 +11,12 @@ const resSel = (c, ids) => reservesOf(c.id).filter((r) => !ids || (r.poleId && i
 const selTag = (ids) => (ids ? ` - sélection ${ids.size} points` : "");
 function buildCsv(c, ids) {
   const esc = (v) => { v = v == null ? "" : String(v); return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  const head = ["Chantier", "Commune", "Client", "Poseur", "Candélabre", "N° AGL", "Source AGL", "Gateway prévue", "N° GW (EUI)", "Source GW", ...fieldDefs(c).map((f) => f.label), "Latitude", "Longitude", "Avancement (%)", "Statut",
+  const head = ["Chantier", "Commune", "Client", "Poseur", "Candélabre", "N° AGL", "Source AGL", "Gateway prévue", "N° GW (EUI)", "Source GW", "Affecté à", ...fieldDefs(c).map((f) => f.label), "Latitude", "Longitude", "Avancement (%)", "Statut",
     ...allSteps(c).flatMap((st) => [`${st.label} - date`, `${st.label} - photos`]), "Réserves ouvertes", "Réserves (total)", "Notes"];
   const rows = [head];
   for (const p of polesSel(c, ids).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))) {
     const pr = progress(c, p);
-    rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.agl, p.agl ? p.aglSrc || "" : "", p.gw ? "Oui" : "Non", p.gwId || "", p.gwId ? p.gwSrc || "" : "", ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
+    rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.agl, p.agl ? p.aglSrc || "" : "", p.gw ? "Oui" : "Non", p.gwId || "", p.gwId ? p.gwSrc || "" : "", (p.assign || []).map(userName).join(" + "), ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
       ...allSteps(c).flatMap((st) => { if (st.kind === "gw" && !p.gw) return ["", ""]; const s = p.steps[st.id]; return [s && s.date ? frDate(s.date) : "", s ? s.photoIds.length : 0]; }),
       reservesOfPole(p.id).filter(isOpenRes).length, reservesOfPole(p.id).length, p.notes]);
   }

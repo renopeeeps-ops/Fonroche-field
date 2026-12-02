@@ -16,7 +16,7 @@ const CONFIG = {
     { label: "Réception",      hint: "Installation terminée (photo facultative)",         photoRequired: false },
   ],
   codePrefix: "PC-",          // préfixe des candélabres créés en série
-  adminPin: "", // code demandé pour passer en mode administrateur (laisser vide = pas de code)
+  superAdmins: [], // e-mails des super-administrateurs (ex. ["toi@fonroche.fr"]) : mêmes adresses que dans les règles Firestore
   aglPattern: /AGL[A-Z0-9\-_.]*/i, // forme du numéro à extraire du QR code
   photoMaxPx: 1600,           // taille max des photos conservées (côté le plus long)
   photoQualite: 0.8,          // qualité JPEG
@@ -145,7 +145,39 @@ let pmetas = [];      // description de toutes les photos (sans les octets)
 let reserves = [];    // toutes les réserves
 const chantierById = (id) => chantiers.find((c) => c.id === id);
 const poleById = (id) => poles.find((p) => p.id === id);
-const polesOf = (cid) => poles.filter((p) => p.chantierId === cid);
+/* ---------- Utilisateurs et droits ----------
+   super-administrateur : tout ; administrateur d'un chantier : paramétrage + équipe + tous les candélabres de CE chantier ;
+   poseur : seulement les candélabres qui lui sont affectés. Sans base partagée (mode local), tout est permis. */
+let users = [];
+try { users = JSON.parse(localStorage.getItem("sc-users") || "[]"); } catch {}
+const userById = (id) => users.find((u) => u.id === id);
+const userName = (id) => { const u = userById(id); return u ? u.nom || u.email || id : "(compte inconnu)"; };
+const Auth = {
+  get on() { return typeof Sync !== "undefined" && Sync.enabled && !!Sync.user; },
+  get uid() { return typeof Sync !== "undefined" && Sync.user ? Sync.user.uid : ""; },
+  get me() { return userById(this.uid) || null; },
+  get isSuper() {
+    if (!this.on) return true;
+    const mail = ((Sync.user && Sync.user.email) || "").toLowerCase();
+    return (CONFIG.superAdmins || []).some((m) => String(m).toLowerCase() === mail) || (!!this.me && this.me.role === "super");
+  },
+};
+function roleOf(c) { // "super" | "admin" | "poseur" | null
+  if (!c || !Auth.on || Auth.isSuper) return "super";
+  return (c.members && c.members[Auth.uid]) || null;
+}
+const canAdmin = (c) => { const r = roleOf(c); return r === "super" || r === "admin"; };
+const myChantiers = () => chantiers.filter((c) => roleOf(c));
+const polesOf = (cid) => {
+  const all = poles.filter((p) => p.chantierId === cid);
+  return roleOf(chantierById(cid)) === "poseur" ? all.filter((p) => (p.assign || []).includes(Auth.uid)) : all;
+};
+async function setMember(c, uid, role) { // role : "admin" | "poseur" | "" (retirer)
+  c.members = c.members || {};
+  if (role) c.members[uid] = role;
+  else { delete c.members[uid]; for (const p of poles.filter((x) => x.chantierId === c.id && (x.assign || []).includes(uid))) { p.assign = p.assign.filter((a) => a !== uid); await savePole(p); } }
+  c.memberIds = Object.keys(c.members); await saveChantier(c);
+}
 const reserveById = (id) => reserves.find((r) => r.id === id);
 const byDate = (a, b) => String(a.date).localeCompare(String(b.date));
 
@@ -187,11 +219,11 @@ function newChantier() {
   return {
     id: uid(), nom: "", client: "", commune: "", poseur: "", debut: "", fin: "", prevu: 0,
     etapes: CONFIG.etapes.map((e) => ({ id: uid(), ...e })),
-    drive: { folderName: "", files: {} }, champs: [], created: Date.now(), updated: Date.now(),
+    drive: { folderName: "", files: {} }, champs: [], members: {}, memberIds: [], created: Date.now(), updated: Date.now(),
   };
 }
 function newPole(chantierId, code) {
-  return { id: uid(), chantierId, code, agl: "", gw: false, gwId: "", gwSrc: "", modele: "", extra: {}, lat: "", lng: "", notes: "", steps: {}, created: Date.now(), updated: Date.now() };
+  return { id: uid(), chantierId, code, agl: "", assign: [], gw: false, gwId: "", gwSrc: "", modele: "", extra: {}, lat: "", lng: "", notes: "", steps: {}, created: Date.now(), updated: Date.now() };
 }
 function nextCode(cid, prefix = CONFIG.codePrefix) {
   let max = 0, width = 3;
@@ -206,7 +238,6 @@ function nextCode(cid, prefix = CONFIG.codePrefix) {
 function stepState(p, id) { return (p.steps[id] = p.steps[id] || { checked: false, comment: "", photoIds: [], date: "", auteur: "" }); }
 /* Gateway (GW) : « étape » supplémentaire, présente seulement sur les candélabres où l'administrateur a prévu une GW ; elle compte dans l'avancement, placée juste après l'étape QR code (avant la Réception) */
 const GW_STEP = { id: "gw", label: "Gateway (GW)", hint: "Photo de l’étiquette de la gateway : son QR code (EUI) est lu automatiquement", photoRequired: true, kind: "gw" };
-const isAdmin = () => { try { return localStorage.getItem("sc-admin") === "1"; } catch { return false; } };
 const stepsOf = (c, p) => {
   if (!(p && p.gw)) return c.etapes;
   let i = c.etapes.findIndex((s) => s.kind === "qr"); i = i >= 0 ? i + 1 : Math.max(0, c.etapes.length - 1);

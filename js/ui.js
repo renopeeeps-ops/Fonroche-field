@@ -24,8 +24,9 @@ async function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   const app = $("#app"); app.replaceChildren();
   try {
-    if (parts[0] === "c" && chantierById(parts[1])) return viewChantier(chantierById(parts[1]), parts[2] || "map");
-    if (parts[0] === "p" && poleById(parts[1])) return await viewPole(poleById(parts[1]));
+    if (parts[0] === "users") return Auth.isSuper && Auth.on ? viewUsers() : viewHome();
+    if (parts[0] === "c" && chantierById(parts[1])) return roleOf(chantierById(parts[1])) ? viewChantier(chantierById(parts[1]), parts[2] || "map") : viewHome();
+    if (parts[0] === "p" && poleById(parts[1])) return polesOf(poleById(parts[1]).chantierId).some((x) => x.id === parts[1]) ? await viewPole(poleById(parts[1])) : viewHome();
     if (parts[0] === "r" && reserveById(parts[1])) return viewReserve(reserveById(parts[1]));
     if (parts[0] === "rn" && chantierById(parts[1])) return await viewReserveNew(chantierById(parts[1]), parts[2] || "", parts[3], parts[4]);
     if (parts[0] === "me") return viewMe();
@@ -93,10 +94,10 @@ function viewHome() {
     try { const c = await importStructure(f); toast("Chantier importé ✔"); go(`#/c/${c.id}/list`); } catch (err) { console.error(err); toast("⚠️ Fichier non reconnu"); }
   } });
   const dash = el("div"), panel = el("div", { class: "dd-panel" }), cards = el("div");
-  const selected = () => { const off = dashOff(); return chantiers.filter((c) => !off.includes(c.id)); };
+  const selected = () => { const off = dashOff(); return myChantiers().filter((c) => !off.includes(c.id)); };
   const drawDash = () => { // le tableau de bord se recalcule dès qu'on coche / décoche un chantier
     const sel = selected(), t = allStats(sel);
-    trigger.textContent = `Sélection des chantiers (${sel.length}/${chantiers.length}) ${dashOpen ? "▴" : "▾"}`;
+    trigger.textContent = `Sélection des chantiers (${sel.length}/${myChantiers().length}) ${dashOpen ? "▴" : "▾"}`;
     dash.replaceChildren(!sel.length ? el("div", { class: "card empty" }, "Aucun chantier sélectionné : coche au moins un chantier ci-dessus.") :
       el("div", { class: "card dash" },
         el("div", { class: "bigs" },
@@ -114,26 +115,27 @@ function viewHome() {
     panel.replaceChildren(
       el("div", { class: "btns" },
         el("button", { type: "button", class: "small", onclick: () => { setDashOff([]); drawPanel(); drawDash(); } }, "Tout cocher"),
-        el("button", { type: "button", class: "small", onclick: () => { setDashOff(chantiers.map((c) => c.id)); drawPanel(); drawDash(); } }, "Tout décocher")),
-      ...chantiers.map((c) => el("label", { class: "check dd-item" },
+        el("button", { type: "button", class: "small", onclick: () => { setDashOff(myChantiers().map((c) => c.id)); drawPanel(); drawDash(); } }, "Tout décocher")),
+      ...myChantiers().map((c) => el("label", { class: "check dd-item" },
         el("input", { type: "checkbox", checked: !dashOff().includes(c.id), onchange: (e) => {
           const off = dashOff().filter((i) => i !== c.id); if (!e.target.checked) off.push(c.id); setDashOff(off); drawDash();
         } }), c.nom || "Chantier sans nom", el("span", { class: "hint" }, c.commune ? " · " + c.commune : ""))));
   };
   panel.hidden = !dashOpen;
-  if (chantiers.length) { drawPanel(); app.append(trigger, panel, dash); drawDash(); }
+  if (myChantiers().length) { drawPanel(); app.append(trigger, panel, dash); drawDash(); }
   else app.append(el("div", { class: "section-title" }, "Sélection des chantiers / Tableau de bord"));
-  app.append(el("div", { class: "btns" },
+  app.append(el("div", { class: "btns" }, ...(Auth.isSuper ? [
     el("button", { class: "primary", type: "button", onclick: async () => {
       const c = newChantier(); await saveChantier(c); chantiers.push(c); go(`#/c/${c.id}/infos`);
     } }, "＋ Nouveau chantier"),
-    el("button", { type: "button", onclick: () => fileIn.click() }, "⬆️ Importer une structure (JSON)"), fileIn));
-  if (!chantiers.length) {
+    el("button", { type: "button", onclick: () => fileIn.click() }, "⬆️ Importer une structure (JSON)"), fileIn] : []),
+    Auth.on && Auth.isSuper ? el("a", { href: "#/users" }, el("button", { type: "button" }, "👥 Utilisateurs")) : null));
+  if (!myChantiers().length) {
     app.append(el("div", { class: "card empty" }, el("p", {}, "Aucun chantier pour l’instant."),
-      el("p", { class: "hint" }, "Crée un chantier, ajoute ses candélabres, puis prends les photos de chaque étape de pose.")));
+      el("p", { class: "hint" }, Auth.isSuper ? "Crée un chantier, ajoute ses candélabres, puis prends les photos de chaque étape de pose." : "Aucun chantier ne t’est affecté pour l’instant : demande à ton administrateur de t’ajouter à un chantier et de t’affecter des candélabres.")));
     return;
   }
-  for (const c of [...chantiers].sort((a, b) => b.updated - a.updated)) {
+  for (const c of [...myChantiers()].sort((a, b) => b.updated - a.updated)) {
     const s = chantierStats(c), nr = reservesOf(c.id).filter((r) => r.statut !== "validee").length;
     cards.append(el("a", { class: "card ch-card", href: `#/c/${c.id}/map`, "data-id": c.id },
       el("h3", {}, c.nom || "Chantier sans nom"),
@@ -152,17 +154,30 @@ function viewChantier(c, tab) {
   setHeader(c.nom || "Chantier sans nom", `${c.commune ? c.commune + " · " : ""}${s.done}/${s.planned} terminés · ${s.pct} %${nOpen ? " · " + nOpen + " réserve" + (nOpen > 1 ? "s" : "") : ""}`, "#/");
   const app = $("#app");
   app.append(el("nav", { class: "tabs" },
-    ...[["map", "🗺️ Carte"], ["list", "📋 Liste"], ["reserves", "⚠️ Réserves" + (nOpen ? ` (${nOpen})` : "")], ["infos", "⚙️ Chantier"]].map(([k, l]) => el("a", { href: `#/c/${c.id}/${k}`, class: tab === k ? "on" : "" }, l))));
+    ...[["map", "🗺️ Carte"], ["list", "📋 Liste"], ["reserves", "⚠️ Réserves" + (nOpen ? ` (${nOpen})` : "")], ...(canAdmin(c) ? [["infos", "⚙️ Chantier"]] : [])].map(([k, l]) => el("a", { href: `#/c/${c.id}/${k}`, class: tab === k ? "on" : "" }, l))));
   if (tab === "reserves") return viewReserves(c);
   if (tab === "list") return viewList(c);
-  if (tab === "infos") return viewInfos(c);
+  if (tab === "infos" && canAdmin(c)) return viewInfos(c);
   return viewMap(c);
+}
+
+/* Affecter un lot de candélabres à une personne de l'équipe */
+function assignDialog(c, ids, done) {
+  const team = Object.keys(c.members || {});
+  const who = el("select", {}, ...team.map((id) => el("option", { value: id }, userName(id) + (c.members[id] === "admin" ? " (admin)" : ""))));
+  const ov = el("div", { class: "modal-ov" }, el("div", { class: "modal" }, el("h2", {}, `👷 Affecter ${ids.length} candélabre(s)`),
+    team.length ? el("label", {}, "À", who) : el("p", { class: "hint" }, "Ajoute d’abord des personnes dans l’onglet Chantier › Équipe."),
+    el("div", { class: "btns" },
+      team.length ? el("button", { type: "button", class: "primary", onclick: async () => { for (const id of ids) { const p = poleById(id); if (!p) continue; p.assign = [...new Set([...(p.assign || []), who.value])]; await savePole(p); } ov.remove(); toast("Affectation enregistrée"); done && done(); } }, "Affecter") : null,
+      team.length ? el("button", { type: "button", onclick: async () => { for (const id of ids) { const p = poleById(id); if (!p) continue; p.assign = (p.assign || []).filter((a) => a !== who.value); await savePole(p); } ov.remove(); toast("Affectation retirée"); done && done(); } }, "Retirer cette personne") : null,
+      el("button", { type: "button", onclick: () => ov.remove() }, "Annuler"))));
+  document.body.append(ov);
 }
 
 /* ---- Filtres (liste + carte) : recherche, état, champs du candélabre, étapes validées ou non ---- */
 const FILT = {};
-const filtOf = (c) => (FILT[c.id] = FILT[c.id] || { q: "", status: "all", fields: {}, steps: {}, agl: "", pos: "", res: "", gw: "", gwid: "" });
-const filtCount = (f) => (f.q.trim() ? 1 : 0) + (f.status !== "all" ? 1 : 0) + Object.values(f.fields).filter(Boolean).length + Object.values(f.steps).filter(Boolean).length + (f.agl ? 1 : 0) + (f.pos ? 1 : 0) + (f.res ? 1 : 0) + (f.gw ? 1 : 0) + (f.gwid ? 1 : 0);
+const filtOf = (c) => (FILT[c.id] = FILT[c.id] || { q: "", status: "all", fields: {}, steps: {}, agl: "", pos: "", res: "", gw: "", gwid: "", who: "" });
+const filtCount = (f) => (f.q.trim() ? 1 : 0) + (f.status !== "all" ? 1 : 0) + Object.values(f.fields).filter(Boolean).length + Object.values(f.steps).filter(Boolean).length + (f.agl ? 1 : 0) + (f.pos ? 1 : 0) + (f.res ? 1 : 0) + (f.gw ? 1 : 0) + (f.gwid ? 1 : 0) + (f.who ? 1 : 0);
 function poleMatches(c, p, f, pr) {
   pr = pr || progress(c, p);
   if (f.status !== "all" && pr.status !== +f.status) return false;
@@ -171,6 +186,7 @@ function poleMatches(c, p, f, pr) {
   for (const [k, v] of Object.entries(f.fields)) if (v && fieldVal(p, k) !== v) return false;
   for (const st of allSteps(c)) { const v = f.steps[st.id]; if (v && (st.kind === "gw" && !p.gw || (v === "done") !== !!stepDone(p, st))) return false; }
   if (f.agl && (f.agl === "yes") !== !!p.agl) return false;
+  if (f.who && (f.who === "none" ? (p.assign || []).length > 0 : !(p.assign || []).includes(f.who))) return false;
   if (f.gw && (f.gw === "yes") !== !!p.gw) return false;
   if (f.gwid && (f.gwid === "yes") !== !!p.gwId) return false;
   if (f.pos && (f.pos === "yes") !== hasPos(p)) return false;
@@ -183,7 +199,7 @@ function filterPanel(c, onChange) {
     ...opts.map(([v, l]) => el("option", { value: v, selected: v === get() }, l))));
   const build = () => {
     const ps = polesOf(c.id), kids = [];
-    kids.push(el("div", { class: "btns" }, el("button", { type: "button", class: "small", onclick: () => { Object.assign(f, { q: "", status: "all", fields: {}, steps: {}, agl: "", pos: "", res: "", gw: "", gwid: "" }); build(); onChange(); } }, "↺ Réinitialiser les filtres")));
+    kids.push(el("div", { class: "btns" }, el("button", { type: "button", class: "small", onclick: () => { Object.assign(f, { q: "", status: "all", fields: {}, steps: {}, agl: "", pos: "", res: "", gw: "", gwid: "", who: "" }); build(); onChange(); } }, "↺ Réinitialiser les filtres")));
     kids.push(el("input", { type: "search", placeholder: "Rechercher (code, AGL, modèle, autres champs)…", value: f.q, oninput: (e) => { f.q = e.target.value; onChange(); } }));
     kids.push(sel("État", [["all", "Tous"], ["0", "À faire"], ["1", "En cours"], ["2", "Terminés"]], () => f.status, (v) => { f.status = v; }));
     const stepOpts = [["", ""], ["done", "✅ validée"], ["todo", "❌ non validée"]];
@@ -195,6 +211,7 @@ function filterPanel(c, onChange) {
     })));
     kids.push(el("div", { class: "filt-h" }, "Autres"), el("div", { class: "filtgrid" },
       sel("N° AGL", [["", "Tous"], ["yes", "Renseigné"], ["no", "Manquant"]], () => f.agl, (v) => { f.agl = v; }),
+      ...(Auth.on && canAdmin(c) ? [sel("Affecté à", [["", ""], ["none", "Non affecté"], ...Object.keys(c.members || {}).map((id) => [id, userName(id)])], () => f.who, (v) => { f.who = v; })] : []),
       sel("Gateway prévue", [["", ""], ["yes", "Avec GW"], ["no", "Sans GW"]], () => f.gw, (v) => { f.gw = v; }),
       sel("N° GW (EUI)", [["", ""], ["yes", "Renseigné"], ["no", "Manquant"]], () => f.gwid, (v) => { f.gwid = v; }),
       sel("Position GPS", [["", "Toutes"], ["yes", "Avec position"], ["no", "Sans position"]], () => f.pos, (v) => { f.pos = v; }),
@@ -234,6 +251,7 @@ function viewMap(c) {
     el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => exportCsv(c, new Set(picked)) }, "📊 CSV"),
     el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => exportPdf(c, new Set(picked)) }, "🧾 PDF"),
     el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => exportJson(c, new Set(picked)) }, "{ } JSON"),
+    Auth.on && canAdmin(c) ? el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => assignDialog(c, [...picked], () => { updSel(); draw(); }) }, "👷 Affecter") : null,
     el("button", { type: "button", class: "small", onclick: () => setSelMode(false) }, "✕ Terminer"));
   const togglePick = (id) => { if (picked.has(id)) picked.delete(id); else picked.add(id); updSel(); draw(); };
   function applyGestures() {
@@ -504,9 +522,9 @@ function viewList(c) {
   };
   const sum = el("summary", {}, "🔎 Filtres");
   const det = el("details", { class: "filtdet" }, sum, filterPanel(c, draw)); det.open = filtCount(f) > 0;
-  app.append(el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: async () => {
+  app.append(canAdmin(c) ? el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: async () => {
     const p = newPole(c.id, nextCode(c.id)); await savePole(p); poles.push(p); go(`#/p/${p.id}`);
-  } }, "＋ Ajouter un candélabre")), det, count, holder);
+  } }, "＋ Ajouter un candélabre")) : null, det, count, holder);
   draw();
 }
 
@@ -523,6 +541,29 @@ function viewInfos(c) {
       field("Nom de l’opération", "nom", "text", { placeholder: "ex. Opération 2026 – Pont-du-Casse" }), field("Client", "client"), field("Commune", "commune"),
       field("Poseur / entreprise titulaire", "poseur"), field("Début prévisionnel", "debut", "date"), field("Fin prévisionnelle", "fin", "date"),
       field("Nombre de candélabres à installer", "prevu", "number", { min: 0, inputmode: "numeric" }))));
+
+  /* Équipe : qui travaille sur ce chantier (administrateurs de chantier et poseurs) */
+  const teamBox = el("div", { class: "card" });
+  const drawTeam = () => {
+    teamBox.replaceChildren(el("h2", {}, "👥 Équipe du chantier"));
+    if (!Auth.on) { teamBox.append(el("p", { class: "hint" }, "Disponible avec la base partagée : chaque personne a son compte (e-mail + mot de passe), créé par le super-administrateur.")); return; }
+    const ids = Object.keys(c.members || {});
+    if (!ids.length) teamBox.append(el("p", { class: "hint" }, "Personne n’est encore affecté à ce chantier (seuls les super-administrateurs le voient)."));
+    for (const id of ids) {
+      const n = poles.filter((p) => p.chantierId === c.id && (p.assign || []).includes(id)).length;
+      teamBox.append(el("div", { class: "member" }, el("div", {}, el("b", {}, userName(id)), el("div", { class: "hint" }, `${(userById(id) || {}).email || ""} · ${n} candélabre(s) affecté(s)`)),
+        el("select", { onchange: async (e) => { await setMember(c, id, e.target.value); toast("Rôle modifié"); } },
+          el("option", { value: "poseur", selected: c.members[id] === "poseur" }, "Poseur"), el("option", { value: "admin", selected: c.members[id] === "admin" }, "Administrateur du chantier")),
+        el("button", { type: "button", class: "small danger", onclick: async () => { if (!confirm(`Retirer ${userName(id)} du chantier ?`)) return; await setMember(c, id, ""); drawTeam(); } }, "Retirer")));
+    }
+    const free = users.filter((u) => !(c.members || {})[u.id] && u.role !== "super");
+    const sel = el("select", {}, el("option", { value: "" }, free.length ? "— choisir une personne —" : "(aucune autre personne : crée des comptes via 👥 Utilisateurs)"), ...free.map((u) => el("option", { value: u.id }, `${u.nom || u.email} (${u.email})`)));
+    const role = el("select", {}, el("option", { value: "poseur" }, "Poseur"), el("option", { value: "admin" }, "Administrateur du chantier"));
+    teamBox.append(el("div", { class: "grid", style: "margin-top:10px" }, el("label", {}, "Ajouter", sel), el("label", {}, "Rôle", role)),
+      el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: async () => { if (!sel.value) return toast("Choisis une personne"); await setMember(c, sel.value, role.value); toast("Ajouté à l’équipe"); drawTeam(); } }, "＋ Ajouter à l’équipe")),
+      el("p", { class: "hint" }, "Un poseur ne voit que les candélabres qui lui sont affectés (fiche du candélabre, ou sélection au lasso sur la carte). Un administrateur voit tout le chantier."));
+  };
+  drawTeam(); app.append(teamBox);
 
   /* Import CSV */
   const csvIn = el("input", { type: "file", accept: ".csv,.txt,text/csv", hidden: true, onchange: (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) openImport(c, f); } });
@@ -614,7 +655,7 @@ function viewInfos(c) {
       : el("p", { class: "hint" }, "Envoi sur Drive non activé (voir README, étape « Google Drive »).")));
 
   /* Danger */
-  app.append(el("div", { class: "card" }, el("button", { class: "danger", type: "button", onclick: async () => {
+  if (Auth.isSuper) app.append(el("div", { class: "card" }, el("button", { class: "danger", type: "button", onclick: async () => {
     if (!confirm(`Supprimer définitivement le chantier « ${c.nom || "sans nom"} », ses candélabres, réserves et photos${Sync.user ? " pour TOUS les utilisateurs de la base partagée" : " (sur cet appareil)"} ?\nLes fichiers déjà envoyés sur Drive ne sont pas supprimés.`)) return;
     await withBusy(async () => {
       const del = [["chantiers", c.id]];
@@ -739,10 +780,20 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
     el("div", { class: "btns" }, el("button", { type: "button", onclick: () => host ? host._nav.rnew(p.id) : go(`#/rn/${c.id}/${p.id}`) }, "＋ Signaler une réserve sur ce candélabre"))));
 
   /* Gateway : seul l'administrateur désigne les candélabres qui recevront une GW */
-  if (isAdmin()) app.append(el("div", { class: "card gwcard" }, el("label", { class: "check" }, el("input", { type: "checkbox", checked: !!p.gw, onchange: async (e) => {
+  if (canAdmin(c)) app.append(el("div", { class: "card gwcard" }, el("label", { class: "check" }, el("input", { type: "checkbox", checked: !!p.gw, onchange: async (e) => {
     p.gw = e.target.checked; await savePole(p); toast(p.gw ? "📡 Gateway prévue sur ce candélabre" : "Gateway retirée de ce candélabre"); if (host) refreshView(); else rerender();
   } }), el("b", {}, gwIco(24), "Une gateway (GW) est à poser sur ce candélabre")), el("p", { class: "hint" }, "Réservé à l’administrateur. Une étape « Gateway » (entre le QR code et la Réception) apparaît alors dans la fiche, et une antenne s’ajoute au point sur la carte.")));
   else if (p.gw) app.append(el("div", { class: "card gwcard" }, el("b", {}, gwIco(24), "Une gateway (GW) est à poser sur ce candélabre")));
+
+  /* Affectation : seuls les poseurs affectés voient ce candélabre */
+  if (Auth.on && canAdmin(c)) {
+    const team = Object.keys(c.members || {});
+    app.append(el("div", { class: "card" }, el("b", {}, "👷 Affecté à"), team.length
+      ? el("div", { class: "assign" }, ...team.map((id) => el("label", { class: "check" }, el("input", { type: "checkbox", checked: (p.assign || []).includes(id), onchange: async (e) => {
+          const a = new Set(p.assign || []); if (e.target.checked) a.add(id); else a.delete(id); p.assign = [...a]; await savePole(p);
+        } }), userName(id) + (c.members[id] === "admin" ? " (admin)" : ""))))
+      : el("p", { class: "hint" }, "Ajoute d’abord des personnes dans l’onglet Chantier › Équipe.")));
+  }
 
   /* Étapes */
   const stepsBox = el("div", { class: "steps" });
@@ -802,7 +853,7 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
   /* Notes + suppression */
   app.append(el("div", { class: "card", style: "margin-top:14px" }, el("label", {}, "Notes sur ce candélabre",
     el("textarea", { value: p.notes || "", placeholder: "Remarques, particularités du site…", onchange: async (e) => { p.notes = e.target.value; await savePole(p); } })),
-    el("div", { class: "btns" }, el("button", { class: "danger", type: "button", onclick: async () => {
+    canAdmin(c) ? el("div", { class: "btns" }, el("button", { class: "danger", type: "button", onclick: async () => {
       const rs = reservesOfPole(p.id);
       if (!confirm(`Supprimer le candélabre ${p.code} et ses photos${Sync.user ? " pour TOUS les utilisateurs" : ""} ?${rs.length ? `\nSes ${rs.length} réserve(s) seront conservées comme « autre point ».` : ""}`)) return;
       await withBusy(async () => {
@@ -811,12 +862,54 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
         await DB.del("poles", p.id); hooks.remove("poles", p.id); poles = poles.filter((x) => x.id !== p.id);
       }, "Suppression…");
       refreshOutbox(); toast("Candélabre supprimé"); if (panelHook) panelHook.close(); else go(`#/c/${c.id}/${lastTab[c.id] || "list"}`);
-    } }, "🗑️ Supprimer ce candélabre"))));
+    } }, "🗑️ Supprimer ce candélabre")) : null));
 }
 
 function openViewer(url, caption) {
   const v = el("div", { id: "viewer", onclick: () => v.remove() }, el("button", { type: "button", "aria-label": "Fermer" }, "✕"), el("img", { src: url, alt: "" }), el("p", {}, caption));
   document.body.append(v);
+}
+
+/* =============================== UTILISATEURS (super-administrateur) =============================== */
+function viewUsers() {
+  setHeader("Utilisateurs", "Comptes et accès", "#/");
+  const app = $("#app");
+  const email = el("input", { type: "email", placeholder: "adresse e-mail", autocapitalize: "none", autocomplete: "off" });
+  const nom = el("input", { placeholder: "Prénom Nom" });
+  const pass = el("input", { type: "text", placeholder: "mot de passe provisoire (6 caractères min.)", autocomplete: "off", value: Math.random().toString(36).slice(2, 6) + Math.random().toString(36).slice(2, 6).toUpperCase() + "7" });
+  const list = el("div");
+  const draw = () => {
+    list.replaceChildren();
+    for (const u of [...users].sort((a, b) => (a.nom || a.email || "").localeCompare(b.nom || b.email || "", "fr"))) {
+      const mine = chantiers.filter((c) => c.members && c.members[u.id]);
+      list.append(el("div", { class: "card user-card" },
+        el("div", {}, el("b", {}, u.nom || "(sans nom)"), u.role === "super" ? el("span", { class: "badge s2", style: "margin-left:8px" }, "Super-admin") : null,
+          el("div", { class: "hint" }, u.email || ""),
+          el("div", { class: "hint" }, mine.length ? mine.map((c) => `${c.nom || "Chantier"} (${c.members[u.id] === "admin" ? "admin" : "poseur"})`).join(" · ") : "Aucun chantier")),
+        el("div", { class: "btns" },
+          el("button", { type: "button", class: "small", onclick: async () => { const n = prompt("Nom affiché :", u.nom || ""); if (n === null) return; u.nom = n.trim(); await Sync.saveUser(u); draw(); } }, "✏️ Nom"),
+          el("button", { type: "button", class: "small", onclick: async () => { try { await Sync.resetPassword(u.email); toast("E-mail de réinitialisation envoyé à " + u.email, 4000); } catch (e) { toast("⚠️ " + (e.code || e.message)); } } }, "🔑 Nouveau mot de passe"),
+          u.id !== Auth.uid ? el("button", { type: "button", class: "small", onclick: async () => { if (!confirm(u.role === "super" ? "Retirer les droits de super-administrateur ?" : "Donner TOUS les droits (super-administrateur) à cette personne ?")) return; u.role = u.role === "super" ? "user" : "super"; await Sync.saveUser(u); draw(); } }, u.role === "super" ? "Retirer super-admin" : "Passer super-admin") : null,
+          u.id !== Auth.uid ? el("button", { type: "button", class: "small danger", onclick: async () => {
+            if (!confirm(`Supprimer l’accès de ${u.nom || u.email} ? Il sera retiré de tous les chantiers.\n(Pour effacer aussi son compte de connexion, supprime-le dans la console Firebase › Authentication.)`)) return;
+            for (const c of mine) await setMember(c, u.id, ""); await Sync.deleteUser(u.id); toast("Utilisateur supprimé");
+          } }, "Supprimer") : null)));
+    }
+    if (!users.length) list.append(el("p", { class: "hint" }, "Aucun utilisateur pour l’instant."));
+  };
+  app.append(el("div", { class: "card" }, el("h2", {}, "＋ Créer un utilisateur"),
+    el("div", { class: "grid" }, el("label", {}, "E-mail", email), el("label", {}, "Nom", nom), el("label", {}, "Mot de passe provisoire", pass)),
+    el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: async (e) => {
+      const em = email.value.trim(), pw = pass.value;
+      if (!/^\S+@\S+\.\S+$/.test(em) || pw.length < 6) return toast("E-mail valide et mot de passe de 6 caractères minimum");
+      e.target.disabled = true;
+      try { await Sync.createUser(em, nom.value.trim(), pw); toast(`Compte créé. Transmets-lui : ${em} / ${pw}`, 9000); email.value = ""; nom.value = ""; draw(); }
+      catch (err) { toast("⚠️ " + (/already/.test(err.code) ? "Cette adresse a déjà un compte" : /weak/.test(err.code) ? "Mot de passe trop faible" : err.code || err.message), 5000); }
+      e.target.disabled = false;
+    } }, "Créer le compte")),
+    el("p", { class: "hint" }, "Communique-lui son e-mail et ce mot de passe provisoire ; il pourra le changer via « Mot de passe oublié » (bouton 🔑). Ensuite, ajoute-le à un chantier (onglet Chantier › Équipe).")),
+    list);
+  draw();
 }
 
 /* =============================== PROFIL / RÉGLAGES =============================== */
@@ -828,12 +921,13 @@ async function viewMe() {
   app.append(el("div", { class: "card" }, el("h2", {}, "☁️ Google Drive"),
     driveEnabled() ? el("label", { class: "check" }, el("input", { type: "checkbox", checked: driveWanted(), onchange: (e) => setDriveWanted(e.target.checked) }), "Envoyer automatiquement les photos et exports sur Drive")
       : el("p", { class: "hint" }, "Non activé : renseigne googleClientId dans js/core.js (voir README).")));
-  app.append(el("div", { class: "card" }, el("h2", {}, "🛡️ Mode administrateur"),
-    el("label", { class: "check" }, el("input", { type: "checkbox", checked: isAdmin(), onchange: (e) => {
-      if (e.target.checked && CONFIG.adminPin && prompt("Code administrateur :") !== CONFIG.adminPin) { e.target.checked = false; return toast("Code incorrect"); }
-      try { localStorage.setItem("sc-admin", e.target.checked ? "1" : "0"); } catch {} toast(e.target.checked ? "Mode administrateur activé" : "Mode administrateur désactivé");
-    } }), "Activer sur cet appareil"),
-    el("p", { class: "hint" }, "Permet de désigner les candélabres qui recevront une gateway (GW).")));
+  if (Auth.on) {
+    const mine = chantiers.filter((c) => c.members && c.members[Auth.uid]);
+    app.append(el("div", { class: "card" }, el("h2", {}, "🪪 Mon compte"),
+      el("p", {}, el("b", {}, userName(Auth.uid)), ` · ${Sync.user.email || ""}`),
+      el("p", { class: "hint" }, Auth.isSuper ? "Super-administrateur : accès à tous les chantiers et aux utilisateurs."
+        : mine.length ? "Mes chantiers : " + mine.map((c) => `${c.nom || "Chantier"} (${c.members[Auth.uid] === "admin" ? "administrateur" : "poseur"})`).join(", ") : "Aucun chantier affecté pour l’instant.")));
+  }
   app.append(el("div", { class: "card" }, el("h2", {}, "🔄 Base partagée"),
     !Sync.enabled ? el("p", { class: "hint" }, "Non activée : renseigne la configuration Firebase dans js/core.js (voir README, étape « Base partagée »). Les données restent sur ce téléphone.")
       : Sync.user ? el("div", {}, el("p", {}, `Connecté : ${Sync.user.email || ""}`), el("p", { class: "hint" }, Sync.status().txt + ". Les chantiers, candélabres, réserves et photos sont partagés en direct entre tous les téléphones connectés."),

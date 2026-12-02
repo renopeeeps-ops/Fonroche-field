@@ -101,3 +101,72 @@ Leaflet (BSD-2), jsPDF (MIT), jsQR (Apache-2.0), Firebase JS SDK 10.14 (Apache-2
 
 ### Fonds de carte
 Le bouton « calques » (en haut à droite de la carte) permet de choisir : Plan OpenStreetMap, Satellite IGN ou Google Maps hybride (satellite + noms de rues). Le choix est mémorisé. Les réserves se créent et se consultent directement dans le panneau de droite de la carte.
+
+
+## Utilisateurs, rôles et droits (v1.20)
+
+Chaque personne a **son compte** (e-mail + mot de passe), créé par un super-administrateur.
+
+| Rôle | Accès |
+|---|---|
+| **Super-administrateur** | tous les chantiers, création/suppression de chantiers, écran 👥 Utilisateurs |
+| **Administrateur d'un chantier** | uniquement SES chantiers : onglet ⚙️ Chantier (paramétrage, import, équipe), tous les candélabres, gateway, exports |
+| **Poseur** | uniquement les candélabres qui lui sont **affectés** (photos, réserves) |
+
+### Mise en place (une fois)
+1. **Firebase › Authentication › Sign-in method** : « E-mail/Mot de passe » activé (déjà fait pour la base partagée).
+2. Dans `js/core.js`, renseigne `superAdmins: ["ton.email@fonroche.fr"]` (le compte avec lequel tu te connectes aujourd'hui).
+3. **Firebase › Firestore › Règles** : remplace TOUTES les règles par celles-ci (remplace `ton.email@fonroche.fr`), puis « Publier » :
+
+```
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function isSuper() {
+      return signed() && (request.auth.token.email in ['ton.email@fonroche.fr']
+        || (exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'super'));
+    }
+    function chant(id) { return get(/databases/$(database)/documents/chantiers/$(id)).data; }
+    function isMember(id) { return signed() && request.auth.uid in chant(id).get('memberIds', []); }
+    function isCAdmin(id) { return signed() && chant(id).get('members', {}).get(request.auth.uid, '') == 'admin'; }
+
+    match /users/{uid} {
+      allow read: if signed();
+      allow write: if isSuper();
+    }
+    match /chantiers/{id} {
+      allow read: if isSuper() || (signed() && request.auth.uid in resource.data.get('memberIds', []));
+      allow create, delete: if isSuper();
+      allow update: if isSuper() || isCAdmin(id);
+    }
+    match /poles/{id} {
+      allow read: if isSuper() || isCAdmin(resource.data.chantierId) || (signed() && request.auth.uid in resource.data.get('assign', []));
+      allow create: if isSuper() || isCAdmin(request.resource.data.chantierId);
+      allow delete: if isSuper() || isCAdmin(resource.data.chantierId);
+      allow update: if isSuper() || isCAdmin(resource.data.chantierId)
+        || (signed() && request.auth.uid in resource.data.get('assign', [])
+            && request.resource.data.get('assign', []) == resource.data.get('assign', [])
+            && request.resource.data.chantierId == resource.data.chantierId);
+    }
+    match /pmeta/{id} {
+      allow read, delete: if isSuper() || isMember(resource.data.chantierId);
+      allow create: if isSuper() || isMember(request.resource.data.chantierId);
+      allow update: if isSuper() || isMember(resource.data.chantierId);
+    }
+    match /reserves/{id} {
+      allow read, delete: if isSuper() || isMember(resource.data.chantierId);
+      allow create: if isSuper() || isMember(request.resource.data.chantierId);
+      allow update: if isSuper() || isMember(resource.data.chantierId);
+    }
+  }
+}
+```
+
+### Utilisation
+- **Créer un compte** : accueil › 👥 Utilisateurs › e-mail, nom, mot de passe provisoire › « Créer le compte » (transmets-lui l'e-mail et le mot de passe ; bouton 🔑 pour lui envoyer un lien de changement).
+- **Mettre quelqu'un sur un chantier** : chantier › ⚙️ Chantier › « Équipe du chantier » : choisir la personne + son rôle (Poseur ou Administrateur du chantier). Un administrateur de chantier peut aussi gérer l'équipe de SON chantier.
+- **Affecter des candélabres** : fiche du candélabre › « 👷 Affecté à », ou sur la carte : icône lasso › entourer les points › « 👷 Affecter ». Filtre « Affecté à » dans 🔎 Filtres.
+- Les chantiers existants n'ont pas d'équipe : seuls les super-administrateurs les voient tant que tu n'y as pas ajouté de monde.
+- Sans base partagée (mode local), il n'y a pas de comptes : tout est accessible, comme avant.

@@ -10,7 +10,7 @@ const Sync = (() => {
   const cfg = CONFIG.firebase || {};
   const enabled = !!(cfg.apiKey && cfg.projectId) && typeof firebase !== "undefined";
   const COLLS = ["chantiers", "poles", "pmeta", "reserves"];
-  let auth = null, db = null, user = null, skipped = false, pendingN = 0, errMsg = "", started = false, chain = Promise.resolve();
+  let rootMode = "", rootUnsubs = [], scoped = new Map(), auth = null, db = null, user = null, skipped = false, pendingN = 0, errMsg = "", started = false, chain = Promise.resolve();
   const clean = (o) => JSON.parse(JSON.stringify(o));
 
   /* Où ranger un document reçu, selon sa collection */
@@ -42,7 +42,14 @@ const Sync = (() => {
   const ok = () => enabled && db && user;
 
   /* ---------- Envoi vers Firestore ---------- */
-  function push(coll, obj) { if (ok() && obj && obj.id) track(db.collection(coll).doc(obj.id).set(clean(obj), { merge: true })); }
+  function canWrite(coll, obj) { // même logique que les règles Firestore : on n'envoie que ce qu'on a le droit d'écrire
+    if (!Auth.on || Auth.isSuper) return true;
+    const r = roleOf(chantierById(coll === "chantiers" ? obj.id : obj.chantierId));
+    if (coll === "chantiers") return r === "admin";
+    if (coll === "poles") return r === "admin" || (r === "poseur" && (obj.assign || []).includes(Auth.uid));
+    return !!r;
+  }
+  function push(coll, obj) { if (ok() && obj && obj.id && canWrite(coll, obj)) track(db.collection(coll).doc(obj.id).set(clean(obj), { merge: true })); }
   function remove(coll, id) { if (ok() && id) track(db.collection(coll).doc(id).delete()); }
   function removeMany(list) { // [[coll,id], …] par paquets
     if (!ok()) return;
@@ -58,7 +65,7 @@ const Sync = (() => {
     const key = "sc-sync-mark-" + user.uid;
     let mark = 0; try { mark = force ? 0 : Number(localStorage.getItem(key) || 0); } catch {}
     const t0 = Date.now(), items = [];
-    for (const name of COLLS) for (const x of KIND[name].list()) if ((x.updated || 0) > mark) items.push([name, x]);
+    for (const name of COLLS) for (const x of KIND[name].list()) if ((x.updated || 0) > mark && canWrite(name, x)) items.push([name, x]);
     for (let i = 0; i < items.length; i += 400) {
       const b = db.batch();
       for (const [name, x] of items.slice(i, i + 400)) b.set(db.collection(name).doc(x.id), clean(x), { merge: true });
@@ -96,26 +103,74 @@ const Sync = (() => {
     await DB.del(K.store, id); K.set(list.filter((y) => y.id !== id));
     return true;
   }
-  async function handle(name, snap) {
+  async function handle(name, snap, soft) {
     let changed = false;
     for (const ch of snap.docChanges()) {
       const id = ch.doc.id;
-      if (ch.type === "removed") { if (await removeLocal(name, id)) changed = true; continue; }
+      if (ch.type === "removed") {
+        if (soft && name === "poles") { const x = poles.find((q) => q.id === id); if (x && roleOf(chantierById(x.chantierId)) !== "poseur") continue; } // vue « affectés » : ne pas effacer ce qu'un admin voit déjà
+        if (await removeLocal(name, id)) changed = true; continue;
+      }
       if (ch.doc.metadata && ch.doc.metadata.hasPendingWrites) continue; // c'est notre propre envoi, déjà en local
       const d = ch.doc.data(); d.id = id;
       if (await upsertLocal(name, d)) changed = true;
     }
-    if (changed) { reconcileAll(); if (typeof onRemoteChange === "function") onRemoteChange(name); }
+    if (changed) { reconcileAll(); if (name === "chantiers") rescope(); if (typeof onRemoteChange === "function") onRemoteChange(name); }
     badge();
   }
-  function listen() {
-    for (const name of COLLS) {
-      db.collection(name).onSnapshot(
-        (snap) => { chain = chain.then(() => handle(name, snap)).catch((e) => console.error("Synchro", e)); },
-        (err) => { console.warn("Écoute", name, err); errMsg = err && err.code || "erreur"; badge();
-          if (err && err.code === "permission-denied") toast("⚠️ Accès refusé par la base : vérifie les règles Firebase et l’adresse e-mail autorisée", 6000); });
+  const sub = (name, q, soft) => q.onSnapshot(
+    (snap) => { chain = chain.then(() => handle(name, snap, soft)).catch((e) => console.error("Synchro", e)); },
+    (err) => { console.warn("Écoute", name, err); errMsg = err && err.code || "erreur"; badge();
+      if (err && err.code === "permission-denied") toast("⚠️ Accès refusé par la base : vérifie les règles Firebase (README) et ton compte", 6000); });
+  /* Annuaire des utilisateurs (lisible par tout compte connecté) */
+  function listenUsers() {
+    db.collection("users").onSnapshot((snap) => {
+      for (const ch of snap.docChanges()) {
+        if (ch.type === "removed") users = users.filter((u) => u.id !== ch.doc.id);
+        else { const d = ch.doc.data(); d.id = ch.doc.id; const i = users.findIndex((u) => u.id === d.id); if (i >= 0) users[i] = d; else users.push(d); }
+      }
+      try { localStorage.setItem("sc-users", JSON.stringify(users)); } catch {}
+      const me = Auth.me; if (me && me.nom && getAuteur() !== me.nom) setAuteur(me.nom);
+      rescope(); badge(); if (typeof onRemoteChange === "function") onRemoteChange("users");
+    }, (err) => console.warn("Écoute users", err && err.code));
+  }
+  /* Écoutes selon les droits : un super-admin reçoit tout ; les autres reçoivent leurs chantiers, les candélabres qui leur sont affectés
+     (ou tous ceux de leurs chantiers s'ils en sont administrateurs), et les photos / réserves de leurs chantiers. */
+  function stopScopes() { rootUnsubs.forEach((f) => f()); rootUnsubs = []; scoped.forEach((l) => l.forEach((f) => f())); scoped.clear(); rootMode = ""; }
+  function rescope() {
+    if (!ok()) return;
+    const mode = Auth.isSuper ? "S" : "M";
+    if (rootMode !== mode) {
+      stopScopes(); rootMode = mode;
+      if (mode === "S") for (const n of COLLS) rootUnsubs.push(sub(n, db.collection(n)));
+      else {
+        rootUnsubs.push(sub("chantiers", db.collection("chantiers").where("memberIds", "array-contains", user.uid)));
+        rootUnsubs.push(sub("poles", db.collection("poles").where("assign", "array-contains", user.uid), true));
+      }
+    }
+    if (mode === "M") {
+      const want = new Map(); for (const c of chantiers) { const r = roleOf(c); if (r) want.set(c.id, r); }
+      for (const [cid, l] of [...scoped]) if (want.get(cid) !== l._role) { l.forEach((f) => f()); scoped.delete(cid); }
+      for (const [cid, r] of want) {
+        if (scoped.has(cid)) continue;
+        const l = [sub("pmeta", db.collection("pmeta").where("chantierId", "==", cid)), sub("reserves", db.collection("reserves").where("chantierId", "==", cid))];
+        if (r === "admin") l.push(sub("poles", db.collection("poles").where("chantierId", "==", cid)));
+        l._role = r; scoped.set(cid, l);
+      }
     }
   }
+  /* Création d'un compte par le super-admin : une 2e instance Firebase évite de le déconnecter lui-même */
+  async function createUser(email, nom, password) {
+    const sec = firebase.apps.find((a) => a.name === "creator") || firebase.initializeApp(cfg, "creator");
+    const a2 = sec.auth();
+    const cred = await a2.createUserWithEmailAndPassword(email, password);
+    const uid = cred.user.uid; await a2.signOut();
+    await db.collection("users").doc(uid).set({ id: uid, email, nom, role: "user", updated: Date.now() });
+    return uid;
+  }
+  const saveUser = (u) => db.collection("users").doc(u.id).set({ ...u, updated: Date.now() }, { merge: true });
+  const deleteUser = (id) => db.collection("users").doc(id).delete();
+  const resetPassword = (email) => auth.sendPasswordResetEmail(email);
 
   /* ---------- Connexion ---------- */
   function frError(e) {
@@ -153,6 +208,17 @@ const Sync = (() => {
         el("button", { type: "button", onclick: () => { skipped = true; hideLogin(); toast("Mode local : les modifications seront envoyées à ta prochaine connexion"); } }, "Continuer sans connexion")))));
   }
 
+  /* Si un autre compte se connecte sur ce téléphone, on efface les données locales du précédent (sauf s'il reste des envois en attente) */
+  async function purgeIfOtherUser() {
+    let last = ""; try { last = localStorage.getItem("sc-last-uid") || ""; localStorage.setItem("sc-last-uid", user.uid); } catch {}
+    if (!last || last === user.uid) return;
+    if ((await DB.all("outbox")).length) return;
+    for (const st of ["chantiers", "poles", "pmeta", "reserves", "photos"]) for (const x of await DB.all(st)) await DB.del(st, x.id);
+    chantiers = []; poles = []; pmetas = []; reserves = [];
+    try { localStorage.removeItem("sc-sync-mark-" + user.uid); } catch {}
+    if (typeof onRemoteChange === "function") onRemoteChange("chantiers");
+  }
+
   /* ---------- Démarrage ---------- */
   function init() {
     const b = $("#syncState");
@@ -171,16 +237,16 @@ const Sync = (() => {
       user = u || null;
       if (user) {
         hideLogin();
-        if (!started) { started = true; listen(); }
-        catchUp(false);
+        if (!started) { started = true; listenUsers(); }
+        purgeIfOtherUser().then(() => { rescope(); catchUp(false); });
         track(db.waitForPendingWrites());
         const w = $("#syncUser"); if (w) w.textContent = user.email || "";
-      } else if (!skipped) showLogin(firstState ? "" : "Session terminée : reconnecte-toi.");
+      } else { stopScopes(); if (!skipped) showLogin(firstState ? "" : "Session terminée : reconnecte-toi."); }
       firstState = false; badge();
     });
   }
   return {
-    enabled, init, status, badge, showLogin,
+    enabled, init, status, badge, showLogin, createUser, saveUser, deleteUser, resetPassword,
     get user() { return user; },
     resend: () => { const n = catchUp(true); toast(`${n || 0} élément(s) renvoyé(s) à la base partagée`); },
     logout: async () => { if (auth) { await auth.signOut(); } },
