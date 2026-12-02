@@ -30,17 +30,17 @@ const CONFIG = {
 
   /* Google Drive : colle ici l'ID client OAuth (le même que l'appli Réception convient). Vide = désactivé. */
   googleClientId: "",
-  driveRootFolder: "Suivi chantier – Photos",
+  driveRootFolder: "Fonroche Field",
 
   /* Base partagée (Firebase) : colle ici la configuration de ton projet Firebase (voir README, étape « Base partagée »).
      Laisse apiKey vide = l'appli reste 100 % locale (comme l'étape 1). */
   firebase: {
-    apiKey: "",
-    authDomain: "",
-    projectId: "",
-    storageBucket: "",
-    messagingSenderId: "",
-    appId: "",
+    apiKey: "AIzaSyCLruzH91JUSIu6xX6AXEzr9VXx0O-4HCY",
+    authDomain: "fonroche-field.firebaseapp.com",
+    projectId: "fonroche-field",
+    storageBucket: "fonroche-field.firebasestorage.app",
+    messagingSenderId: "734505139865",
+    appId: "1:734505139865:web:48f26d9fb237f965fe0208",
   },
 
   /* Réserves */
