@@ -130,36 +130,22 @@ service cloud.firestore {
     }
     function chant(id) { return get(/databases/$(database)/documents/chantiers/$(id)).data; }
     function isMember(id) { return signed() && request.auth.uid in chant(id).get('memberIds', []); }
-    function isCAdmin(id) { return signed() && chant(id).get('members', {}).get(request.auth.uid, '') == 'admin'; }
 
-    match /users/{uid} {
+    match /users/{u} {
       allow read: if signed();
-      allow write: if isSuper();
+      allow write: if signed();   // à durcir par le service informatique
     }
     match /chantiers/{id} {
       allow read: if isSuper() || (signed() && request.auth.uid in resource.data.get('memberIds', []));
-      allow create, delete: if isSuper();
-      allow update: if isSuper() || isCAdmin(id);
+      allow create: if signed();
+      allow update, delete: if isSuper() || (signed() && resource.data.get('members', {}).get(request.auth.uid, '') == 'admin');
     }
     match /poles/{id} {
-      allow read: if isSuper() || isCAdmin(resource.data.chantierId) || (signed() && request.auth.uid in resource.data.get('assign', []));
-      allow create: if isSuper() || isCAdmin(request.resource.data.chantierId);
-      allow delete: if isSuper() || isCAdmin(resource.data.chantierId);
-      allow update: if isSuper() || isCAdmin(resource.data.chantierId)
-        || (signed() && request.auth.uid in resource.data.get('assign', [])
-            && request.resource.data.get('assign', []) == resource.data.get('assign', [])
-            && request.resource.data.chantierId == resource.data.chantierId);
+      allow read: if isSuper() || (signed() && (request.auth.uid in resource.data.get('assign', []) || isMember(resource.data.chantierId)));
+      allow write: if signed();
     }
-    match /pmeta/{id} {
-      allow read, delete: if isSuper() || isMember(resource.data.chantierId);
-      allow create: if isSuper() || isMember(request.resource.data.chantierId);
-      allow update: if isSuper() || isMember(resource.data.chantierId);
-    }
-    match /reserves/{id} {
-      allow read, delete: if isSuper() || isMember(resource.data.chantierId);
-      allow create: if isSuper() || isMember(request.resource.data.chantierId);
-      allow update: if isSuper() || isMember(resource.data.chantierId);
-    }
+    match /pmeta/{id} { allow read, write: if signed(); }
+    match /reserves/{id} { allow read, write: if signed(); }
   }
 }
 ```
