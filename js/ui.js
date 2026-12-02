@@ -203,7 +203,7 @@ function filterPanel(c, onChange) {
     kids.push(el("input", { type: "search", placeholder: "Rechercher (code, AGL, modèle, autres champs)…", value: f.q, oninput: (e) => { f.q = e.target.value; onChange(); } }));
     kids.push(sel("État", [["all", "Tous"], ["0", "À faire"], ["1", "En cours"], ["2", "Terminés"]], () => f.status, (v) => { f.status = v; }));
     const stepOpts = [["", ""], ["done", "✅ validée"], ["todo", "❌ non validée"]];
-    kids.push(el("div", { class: "filt-h" }, "Étapes"), el("div", { class: "filtgrid" }, ...allSteps(c).map((st) => sel(st.kind === "gw" ? "📡 " + st.label : st.label, stepOpts, () => f.steps[st.id] || "", (v) => { f.steps[st.id] = v; }))));
+    kids.push(el("div", { class: "filt-h" }, "Étapes"), el("div", { class: "filtgrid" }, ...allSteps(c).map((st) => sel(st.kind === "gw" ? st.label : st.label, stepOpts, () => f.steps[st.id] || "", (v) => { f.steps[st.id] = v; }))));
     const defs = fieldDefs(c).filter((d) => ps.some((p) => fieldVal(p, d.key)));
     if (defs.length) kids.push(el("div", { class: "filt-h" }, "Champs de la fiche"), el("div", { class: "filtgrid" }, ...defs.map((d) => {
       const vals = [...new Set(ps.map((p) => fieldVal(p, d.key)).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), "fr", { numeric: true }));
@@ -325,8 +325,8 @@ function viewMap(c) {
   };
   const gpsRes = () => { selId = null; mapSel[c.id] = null; draw(); openSub({ t: "rnew", poleId: "-" }); };
   const fabMenu = el("div", { class: "fabmenu", hidden: true });
-  const fab = el("button", { type: "button", class: "fab", title: "Ajouter", "aria-label": "Ajouter un point ou une réserve" }); fab.innerHTML = SV(IC.plus);
-  const fabSync = () => fab.classList.toggle("open", !fabMenu.hidden || adding);
+  const fab = el("button", { type: "button", class: "fab", title: "Ajouter", "aria-label": "Ajouter un point ou une réserve" }); fab.innerHTML = SV(IC.plus) + "<span>Ajouter</span>";
+  const fabSync = () => { fab.classList.toggle("open", !fabMenu.hidden || adding); fab.lastChild.textContent = adding ? "Annuler" : !fabMenu.hidden ? "Fermer" : "Ajouter"; };
   const item = (ico, txt, fn) => { const b = el("button", { type: "button", class: "fabitem" }); b.innerHTML = SV(IC[ico]) + `<span>${txt}</span>`; b.addEventListener("click", () => { fabMenu.hidden = true; fabSync(); fn(); }); return b; };
   fabMenu.append(el("div", { class: "fabgrp" }, "Candélabre"), item("touch", "Placer en touchant la carte", () => setAdding(true, "pole")), item("gps", "À ma position (GPS)", gpsPole),
     el("div", { class: "fabgrp" }, "Réserve"), item("touch", "Placer en touchant la carte", () => setAdding(true, "res")), item("gps", "À ma position (GPS)", gpsRes));
@@ -339,7 +339,7 @@ function viewMap(c) {
       map.setView([pos.lat, pos.lng], Math.max(map.getZoom(), 19));
     } catch (e) { toast("⚠️ " + e.message, 5000); }
   });
-  const fabBox = el("div", { class: "fabbox" }, fabMenu, locBtn, fab);
+  const fabBox = el("div", { class: "fabbox" }, fab, fabMenu, locBtn);
   L.DomEvent.disableClickPropagation(fabBox); L.DomEvent.disableScrollPropagation(fabBox);
   mv.append(el("div", { class: "mapbody" }, el("div", { class: "mapframe" }, mapEl, banner, moveBanner, selbar, legend, fabBox), split, panel));
   app.append(mv);
@@ -413,7 +413,7 @@ function viewMap(c) {
       const pr = progress(c, p), m = p.code.match(/(\d+)$/), short = m ? m[1].slice(-3) : p.code.slice(0, 3), nres = openReserves(reservesOfPole(p.id)).length, sel = p.id === selId;
       const mv0 = sel && moving, ll = mv0 && movePos ? [movePos.lat, movePos.lng] : [+p.lat, +p.lng];
       const mk = L.marker(ll, { draggable: !!mv0, zIndexOffset: sel ? 1000 : 0, icon: L.divIcon({ className: "", html: `<div class="pin s${pr.status}${p.gw ? " hasgw" : ""}${picked.has(p.id) ? " chk" : ""}${nres ? " hasres" : ""}${sel ? " sel" : ""}">${short}${p.gw ? `<span class="gwbadge">${GW_SVG}</span>` : ""}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
-      mk.addTo(sel || mv0 || !clustersOn ? layer : cluster).bindTooltip(`${p.gw ? "📡 " : ""}${p.code}${p.agl ? " · " + p.agl : ""}${p.gwId ? " · GW " + p.gwId : ""}${p.modele ? " · " + p.modele : ""} — ${pr.pct} %${nres ? " · ⚠️ " + nres + " réserve(s)" : ""}`).on("click", () => { if (selMode) return togglePick(p.id); if (!adding && !moving) select(p.id); });
+      mk.addTo(sel || mv0 || !clustersOn ? layer : cluster).bindTooltip(`${p.gw ? `<span class="gwico">${gwSvg(14, false)}</span>` : ""}${p.code}${p.agl ? " · " + p.agl : ""}${p.gwId ? " · GW " + p.gwId : ""}${p.modele ? " · " + p.modele : ""} — ${pr.pct} %${nres ? " · ⚠️ " + nres + " réserve(s)" : ""}`).on("click", () => { if (selMode) return togglePick(p.id); if (!adding && !moving) select(p.id); });
       if (mv0) mk.on("dragend", () => { movePos = mk.getLatLng(); });
       pts.push([+p.lat, +p.lng]);
     }
@@ -532,7 +532,7 @@ function viewList(c) {
     if (!rows.length) holder.append(el("p", { class: "empty" }, "Aucun candélabre."));
     for (const { p, pr } of rows) {
       holder.append(el("a", { class: "pole-row", href: `#/p/${p.id}` }, el("i", { class: `dot s${pr.status}` }),
-        el("div", {}, el("div", { class: "code" }, p.code, p.agl ? el("span", { class: "agl" }, "  " + p.agl) : null, p.gw ? el("span", { class: "agl" }, "  📡" + (p.gwId ? " " + p.gwId : "")) : null),
+        el("div", {}, el("div", { class: "code" }, p.code, p.agl ? el("span", { class: "agl" }, "  " + p.agl) : null, p.gw ? el("span", { class: "agl" }, "  ", gwIco(14), p.gwId ? " " + p.gwId : "") : null),
           p.modele ? el("div", { class: "meta" }, p.modele) : null,
           el("div", { class: "meta" }, `${pr.D}/${pr.T} étapes${hasPos(p) ? "" : " · sans position"}`, openReserves(reservesOfPole(p.id)).length ? el("span", { class: "resflag" }, ` ⚠️ ${openReserves(reservesOfPole(p.id)).length} réserve(s)`) : null)),
         el("div", { class: "pct" }, pr.pct + " %")));
@@ -800,7 +800,7 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
 
   /* Gateway : seul l'administrateur désigne les candélabres qui recevront une GW */
   if (canAdmin(c)) app.append(el("div", { class: "card gwcard" }, el("label", { class: "check" }, el("input", { type: "checkbox", checked: !!p.gw, onchange: async (e) => {
-    p.gw = e.target.checked; await savePole(p); toast(p.gw ? "📡 Gateway prévue sur ce candélabre" : "Gateway retirée de ce candélabre"); if (host) refreshView(); else rerender();
+    p.gw = e.target.checked; await savePole(p); toast(p.gw ? "Gateway prévue sur ce candélabre" : "Gateway retirée de ce candélabre"); if (host) refreshView(); else rerender();
   } }), el("b", {}, gwIco(24), "Une gateway (GW) est à poser sur ce candélabre")), el("p", { class: "hint" }, "Réservé à l’administrateur. Une étape « Gateway » (entre le QR code et la Réception) apparaît alors dans la fiche, et une antenne s’ajoute au point sur la carte.")));
   else if (p.gw) app.append(el("div", { class: "card gwcard" }, el("b", {}, gwIco(24), "Une gateway (GW) est à poser sur ce candélabre")));
 
@@ -946,6 +946,19 @@ function viewUsers() {
 }
 
 /* =============================== PROFIL / RÉGLAGES =============================== */
+function pwForm() { // changer son mot de passe (ancien + nouveau), ou recevoir un lien par e-mail
+  const box = el("div", { class: "pwbox", hidden: true }), oldp = el("input", { type: "password", autocomplete: "current-password", placeholder: "mot de passe actuel" }),
+    newp = el("input", { type: "password", autocomplete: "new-password", placeholder: "nouveau mot de passe (6 caractères min.)" }), msg = el("p", { class: "hint" });
+  box.append(el("label", {}, "Mot de passe actuel", oldp), el("label", {}, "Nouveau mot de passe", newp), msg,
+    el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: async () => {
+      msg.style.color = ""; if (!oldp.value || newp.value.length < 6) { msg.textContent = "Saisis l’ancien mot de passe et un nouveau de 6 caractères minimum."; return; }
+      try { await Sync.changePassword(oldp.value, newp.value); oldp.value = newp.value = ""; box.hidden = true; toast("✅ Mot de passe modifié", 4000); }
+      catch (e) { msg.style.color = "var(--red)"; msg.textContent = /credential|password|invalid/.test(e.code || "") ? "Mot de passe actuel incorrect, ou nouveau mot de passe trop faible." : "Échec (" + (e.code || e.message) + ")."; }
+    } }, "Enregistrer"),
+    el("button", { type: "button", class: "small", onclick: async () => { try { await Sync.resetPassword(Sync.user.email); msg.style.color = "var(--green)"; msg.textContent = "E-mail de réinitialisation envoyé à " + Sync.user.email; } catch (e) { msg.style.color = "var(--red)"; msg.textContent = "Envoi impossible (" + (e.code || "erreur") + ")."; } } }, "J’ai oublié l’actuel : m’envoyer un e-mail"),
+    el("button", { type: "button", class: "small", onclick: () => { box.hidden = true; } }, "Annuler")));
+  return el("div", {}, el("div", { class: "btns" }, el("button", { type: "button", onclick: () => { box.hidden = !box.hidden; } }, "🔑 Changer mon mot de passe")), box);
+}
 async function viewMe() {
   setHeader("Mon profil", "Réglages de l’application", "#/");
   const app = $("#app"), cards = {}, put = (k, n) => { cards[k] = n; };
@@ -957,6 +970,7 @@ async function viewMe() {
   if (Auth.on) {
     const mine = chantiers.filter((c) => c.members && c.members[Auth.uid]);
     put("compte", el("div", { class: "card" }, el("h2", {}, "🪪 Mon compte"),
+      pwForm(),
       el("p", {}, el("b", {}, userName(Auth.uid)), ` · ${Sync.user.email || ""}`),
       el("p", { class: "hint" }, Auth.isSuper ? "Super-administrateur : accès à tous les chantiers et aux utilisateurs."
         : mine.length ? "Mes chantiers : " + mine.map((c) => `${c.nom || "Chantier"} (${c.members[Auth.uid] === "admin" ? "administrateur" : "installateur"})`).join(", ") : "Aucun chantier affecté pour l’instant.")));

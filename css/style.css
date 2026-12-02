@@ -285,3 +285,11 @@ body.mapwide main{max-width:none;padding-left:8px;padding-right:8px}
 .outbtn svg{width:20px;height:20px}
 .rolesel{display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center;margin-top:8px}
 .rolesel select{min-width:150px}
+
+.fabbox{right:auto;left:10px;top:92px;bottom:auto;align-items:flex-start}
+.fab{width:auto;height:46px;border-radius:99px;padding:0 18px 0 14px;gap:8px;font-weight:800;font-size:.95rem;font-family:inherit;border:2px solid #fff;box-shadow:0 3px 12px rgba(0,0,0,.45)}
+.fab svg{width:24px;height:24px}
+.forgot{text-align:center;margin:12px 0 0}.forgot a{color:var(--navy);font-size:.9rem}
+.pwbox{margin-top:8px}
+.gwico svg{display:inline-block;vertical-align:middle}
+.fabbox .fab{position:static;right:auto;bottom:auto;z-index:auto}

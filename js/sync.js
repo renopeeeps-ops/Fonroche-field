@@ -181,6 +181,10 @@ const Sync = (() => {
   const saveUser = (u) => db.collection("users").doc(u.id).set({ ...u, updated: Date.now() }, { merge: true });
   const deleteUser = (id) => db.collection("users").doc(id).delete();
   const resetPassword = (email) => auth.sendPasswordResetEmail(email);
+  async function changePassword(oldPw, newPw) { // ré-authentification puis nouveau mot de passe
+    const cred = firebase.auth.EmailAuthProvider.credential(user.email, oldPw);
+    await user.reauthenticateWithCredential(cred); await user.updatePassword(newPw);
+  }
 
   /* ---------- Connexion ---------- */
   function frError(e) {
@@ -218,7 +222,14 @@ const Sync = (() => {
       el("img", { src: "img/logo-white.png", alt: "", class: "login-logo" }),
       el("h2", {}, "Connexion"),
       el("label", {}, "E-mail", email), el("label", {}, "Mot de passe", el("div", { class: "passrow" }, pass, eye)), err,
-      el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: submit }, "Se connecter")))));
+      el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: submit }, "Se connecter")),
+      el("p", { class: "forgot" }, el("a", { href: "#", onclick: async (e) => {
+        e.preventDefault(); err.style.color = "";
+        const em = email.value.trim();
+        if (!/^\S+@\S+\.\S+$/.test(em)) { err.textContent = "Saisis d’abord ton adresse e-mail ci-dessus."; return; }
+        try { await auth.sendPasswordResetEmail(em); err.textContent = `Si un compte existe pour ${em}, un e-mail de réinitialisation vient d’être envoyé (pense à vérifier les courriers indésirables).`; err.style.color = "var(--green)"; }
+        catch (x) { err.textContent = /invalid-email/.test(x.code || "") ? "Adresse e-mail invalide." : /too-many/.test(x.code || "") ? "Trop de demandes, réessaie dans quelques minutes." : "Envoi impossible (" + (x.code || "erreur") + ")."; }
+      } }, "Mot de passe oublié ?")))));
   }
 
   /* Si un autre compte se connecte sur ce téléphone, on efface les données locales du précédent (sauf s'il reste des envois en attente) */
@@ -261,7 +272,7 @@ const Sync = (() => {
     });
   }
   return {
-    enabled, init, status, badge, showLogin, createUser, saveUser, deleteUser, resetPassword,
+    enabled, init, status, badge, showLogin, createUser, saveUser, deleteUser, resetPassword, changePassword,
     get user() { return user; },
     resend: () => { const n = catchUp(true); toast(`${n || 0} élément(s) renvoyé(s) à la base partagée`); },
     logout: async () => { if (auth) { await auth.signOut(); } },
