@@ -73,15 +73,16 @@ function viewReserves(c) {
     el("button", { type: "button", class: "chip" + (resFilter === k ? " on" : ""), onclick: (e) => {
       resFilter = k; chips.querySelectorAll(".chip").forEach((b) => b.classList.remove("on")); e.target.classList.add("on"); draw();
     } }, l)));
-  app.append(el("div", { class: "btns" },
+  app.append(canAdmin(c) ? el("div", { class: "btns" },
     el("button", { class: "primary", type: "button", onclick: () => go(`#/rn/${c.id}`) }, "＋ Réserve sur un candélabre"),
-    el("button", { type: "button", onclick: () => go(`#/rn/${c.id}/-`) }, "＋ Réserve « autre point »")),
+    el("button", { type: "button", onclick: () => go(`#/rn/${c.id}/-`) }, "＋ Réserve « autre point »")) : null,
     chips, holder);
   draw();
 }
 
 /* =============================== NOUVELLE RÉSERVE =============================== */
 async function viewReserveNew(c, poleId, qLat, qLng, host = null) {
+  if (!canAdmin(c)) { toast("Seul un administrateur peut créer une réserve"); return go(`#/c/${c.id}/reserves`); }
   holdRender = true; // on ne rafraîchit pas ce formulaire pendant la saisie
   const back = poleId && poleId !== "-" && poleById(poleId) ? `#/p/${poleId}` : `#/c/${c.id}/reserves`;
   if (!host) setHeader("Nouvelle réserve", c.nom || "Chantier", back);
@@ -190,12 +191,13 @@ function viewReserve(r, host = null) {
   /* Actions de statut */
   const acts = el("div", { class: "btns" });
   if (r.statut === "ouverte") acts.append(el("button", { class: "primary", type: "button", onclick: async () => {
-    if (!metasOfReserve(r.id, "correction").length && !confirm("Aucune photo de correction n’a été ajoutée. Marquer quand même la réserve comme traitée ?")) return;
+    if (!metasOfReserve(r.id, "correction").length) { if (!canAdmin(chantierById(r.chantierId))) return toast("Ajoute d’abord une photo de correction"); if (!confirm("Aucune photo de correction n’a été ajoutée. Marquer quand même la réserve comme traitée ?")) return; }
     setStatut(r, "traitee", "Marquée comme traitée");
   } }, "🔧 Marquer comme traitée"));
-  if (r.statut === "traitee") acts.append(el("button", { class: "primary", type: "button", onclick: () => setStatut(r, "validee", "Validée – réserve levée") }, "✅ Valider et clôturer"),
+  const adm = canAdmin(chantierById(r.chantierId));
+  if (r.statut === "traitee" && adm) acts.append(el("button", { class: "primary", type: "button", onclick: () => setStatut(r, "validee", "Validée – réserve levée") }, "✅ Valider et clôturer"),
     el("button", { type: "button", onclick: () => setStatut(r, "ouverte", "Rouverte – correction insuffisante") }, "↩️ Rouvrir"));
-  if (r.statut === "validee") acts.append(el("button", { type: "button", onclick: () => setStatut(r, "ouverte", "Rouverte") }, "↩️ Rouvrir la réserve"));
+  if (r.statut === "validee" && adm) acts.append(el("button", { type: "button", onclick: () => setStatut(r, "ouverte", "Rouverte") }, "↩️ Rouvrir la réserve"));
   app.append(el("div", { class: "card" }, el("h2", {}, "Suivi"), acts,
     el("p", { class: "hint" }, "L’installateur traite la réserve (photo de correction) ; le contrôleur la valide. Tout le monde voit l’état en direct.")));
 

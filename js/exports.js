@@ -16,7 +16,7 @@ function buildCsv(c, ids) {
   const rows = [head];
   for (const p of polesSel(c, ids).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))) {
     const pr = progress(c, p);
-    rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.agl, p.agl ? p.aglSrc || "" : "", p.gw ? "Oui" : "Non", p.gwId || "", p.gwId ? p.gwSrc || "" : "", (p.assign || []).map(userName).join(" + "), ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
+    rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.agl, p.agl ? p.aglSrc || "" : "", p.gw ? "Oui" : "Non", p.gwId || "", p.gwId ? p.gwSrc || "" : "", (p.assign || []).map(userName).concat((p.assignCo || []).map((k) => companyName(k))).join(" + "), ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
       ...allSteps(c).flatMap((st) => { if (st.kind === "gw" && !p.gw) return ["", ""]; const s = p.steps[st.id]; return [s && s.date ? frDate(s.date) : "", s ? s.photoIds.length : 0]; }),
       reservesOfPole(p.id).filter(isOpenRes).length, reservesOfPole(p.id).length, p.notes]);
   }

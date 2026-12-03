@@ -46,7 +46,6 @@ const Sync = (() => {
     if (!Auth.on || Auth.isSuper) return true;
     const r = roleOf(chantierById(coll === "chantiers" ? obj.id : obj.chantierId));
     if (coll === "chantiers") return r === "admin";
-    if (coll === "poles") return r === "admin" || (r === "poseur" && (obj.assign || []).includes(Auth.uid));
     return !!r;
   }
   function push(coll, obj) { if (ok() && obj && obj.id && canWrite(coll, obj)) track(db.collection(coll).doc(obj.id).set(clean(obj), { merge: true })); }
@@ -108,6 +107,9 @@ const Sync = (() => {
     for (const ch of snap.docChanges()) {
       const id = ch.doc.id;
       if (ch.type === "removed") {
+        if (name === "chantiers" && !Auth.isSuper) { // sorti d'une des deux requêtes (membre / entreprise) : on revérifie avec la version à jour
+          try { const f = await db.collection("chantiers").doc(id).get(); if (f.exists) { const d = f.data(); d.id = id; await upsertLocal("chantiers", d); if (roleOf(chantierById(id))) { changed = true; continue; } } } catch {}
+        }
         if (soft && name === "poles") { const x = poles.find((q) => q.id === id); if (x && roleOf(chantierById(x.chantierId)) !== "poseur") continue; } // vue « affectés » : ne pas effacer ce qu'un admin voit déjà
         if (await removeLocal(name, id)) changed = true; continue;
       }
@@ -149,22 +151,23 @@ const Sync = (() => {
   function stopScopes() { rootUnsubs.forEach((f) => f()); rootUnsubs = []; scoped.forEach((l) => l.forEach((f) => f())); scoped.clear(); rootMode = ""; }
   function rescope() {
     if (!ok()) return;
-    const mode = Auth.isSuper ? "S" : "M";
+    const mode = Auth.isSuper ? "S" : "M" + Auth.company;
     if (rootMode !== mode) {
       stopScopes(); rootMode = mode;
       if (mode === "S") for (const n of COLLS) rootUnsubs.push(sub(n, db.collection(n)));
       else {
         rootUnsubs.push(sub("chantiers", db.collection("chantiers").where("memberIds", "array-contains", user.uid)));
-        rootUnsubs.push(sub("poles", db.collection("poles").where("assign", "array-contains", user.uid), true));
+        if (Auth.company) rootUnsubs.push(sub("chantiers", db.collection("chantiers").where("companyIds", "array-contains", Auth.company)));
       }
     }
-    if (mode === "M") {
-      const want = new Map(); for (const c of chantiers) { const r = roleOf(c); if (r) want.set(c.id, r); }
+    if (mode !== "S") {
+      const want = new Map(); for (const c of chantiers) { const r = roleOf(c); if (r) want.set(c.id, r === "poseur" && isRestricted(c, Auth.uid) ? "poseurR" : r); }
       for (const [cid, l] of [...scoped]) if (want.get(cid) !== l._role) { l.forEach((f) => f()); scoped.delete(cid); }
       for (const [cid, r] of want) {
         if (scoped.has(cid)) continue;
         const l = [sub("pmeta", db.collection("pmeta").where("chantierId", "==", cid)), sub("reserves", db.collection("reserves").where("chantierId", "==", cid))];
-        if (r === "admin") l.push(sub("poles", db.collection("poles").where("chantierId", "==", cid)));
+        l.push(r === "poseurR" ? sub("poles", db.collection("poles").where("assign", "array-contains", user.uid), true) : sub("poles", db.collection("poles").where("chantierId", "==", cid)));
+        if (r === "poseurR" && Auth.company) l.push(sub("poles", db.collection("poles").where("assignCo", "array-contains", Auth.company), true));
         l._role = r; scoped.set(cid, l);
       }
     }
@@ -177,6 +180,18 @@ const Sync = (() => {
     const uid = cred.user.uid; await a2.signOut();
     await db.collection("users").doc(uid).set({ id: uid, email, nom, role: "user", createdBy: user.uid, updated: Date.now() }); // un compte créé ici est toujours un simple utilisateur
     return uid;
+  }
+  const saveCompany = (k) => db.collection("companies").doc(k.id).set({ ...k, updated: Date.now() }, { merge: true });
+  const deleteCompany = (id) => db.collection("companies").doc(id).delete();
+  function listenCompanies() {
+    db.collection("companies").onSnapshot((snap) => {
+      for (const ch of snap.docChanges()) {
+        if (ch.type === "removed") companies = companies.filter((k) => k.id !== ch.doc.id);
+        else { const d = ch.doc.data(); d.id = ch.doc.id; const i = companies.findIndex((k) => k.id === d.id); if (i >= 0) companies[i] = d; else companies.push(d); }
+      }
+      try { localStorage.setItem("sc-companies", JSON.stringify(companies)); } catch {}
+      if (typeof onRemoteChange === "function") onRemoteChange("companies");
+    }, (err) => console.warn("Écoute companies", err && err.code));
   }
   const saveUser = (u) => db.collection("users").doc(u.id).set({ ...u, updated: Date.now() }, { merge: true });
   const deleteUser = (id) => db.collection("users").doc(id).delete();
@@ -261,7 +276,7 @@ const Sync = (() => {
       user = u || null;
       if (user) {
         hideLogin();
-        if (!started) { started = true; listenUsers(); }
+        if (!started) { started = true; listenUsers(); listenCompanies(); }
         ensureProfile();
         purgeIfOtherUser().then(() => { rescope(); catchUp(false); });
         track(db.waitForPendingWrites());
@@ -272,7 +287,7 @@ const Sync = (() => {
     });
   }
   return {
-    enabled, init, status, badge, showLogin, createUser, saveUser, deleteUser, resetPassword, changePassword,
+    enabled, init, status, badge, showLogin, createUser, saveUser, deleteUser, saveCompany, deleteCompany, resetPassword, changePassword,
     get user() { return user; },
     resend: () => { const n = catchUp(true); toast(`${n || 0} élément(s) renvoyé(s) à la base partagée`); },
     logout: async () => { if (auth) { await auth.signOut(); } },
