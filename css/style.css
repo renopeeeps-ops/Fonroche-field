@@ -293,3 +293,6 @@ body.mapwide main{max-width:none;padding-left:8px;padding-right:8px}
 .pwbox{margin-top:8px}
 .gwico svg{display:inline-block;vertical-align:middle}
 .fabbox .fab{position:static;right:auto;bottom:auto;z-index:auto}
+
+body.gate::before{content:"";position:fixed;inset:0;background:var(--navy);z-index:80}
+body.gate #login{z-index:85}

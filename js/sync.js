@@ -263,11 +263,12 @@ const Sync = (() => {
     const b = $("#syncState");
     if (b) b.addEventListener("click", () => { if (!enabled) return toast("Base partagée non configurée (voir README)"); if (!user) return showLogin(); toast(`${status().txt} · ${user.email || ""}`, 3500); });
     if (!enabled) { badge(); return; }
+    document.body.classList.add("gate"); // rien n'est visible tant que la connexion n'est pas vérifiée
     try {
       firebase.initializeApp(cfg);
       auth = firebase.auth(); db = firebase.firestore();
       try { db.enablePersistence({ synchronizeTabs: true }).catch((e) => console.info("Persistance Firestore :", e && e.code)); } catch {}
-    } catch (e) { console.error("Firebase", e); toast("⚠️ Base partagée : configuration Firebase invalide"); badge(); return; }
+    } catch (e) { console.error("Firebase", e); document.body.classList.remove("gate"); toast("⚠️ Base partagée : configuration Firebase invalide"); badge(); return; }
     hooks.push = push; hooks.remove = remove; hooks.removeMany = removeMany;
     window.addEventListener("online", badge); window.addEventListener("offline", badge);
     badge();
@@ -275,7 +276,7 @@ const Sync = (() => {
     auth.onAuthStateChanged((u) => {
       user = u || null;
       if (user) {
-        hideLogin();
+        hideLogin(); document.body.classList.remove("gate");
         if (!started) { started = true; listenUsers(); listenCompanies(); }
         ensureProfile();
         purgeIfOtherUser().then(() => { rescope(); catchUp(false); });
