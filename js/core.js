@@ -16,7 +16,7 @@ const CONFIG = {
     { label: "Réception",      hint: "Installation terminée (photo facultative)",         photoRequired: false },
   ],
   codePrefix: "PC-",          // préfixe des candélabres créés en série
-  superAdmins: [], // e-mails des super-administrateurs (ex. ["toi@fonroche.fr"]) : mêmes adresses que dans les règles Firestore
+  superAdmins: ["q.gobbato@fonroche-lighting.com"], // e-mails des super-administrateurs (ex. ["toi@fonroche.fr"]) : mêmes adresses que dans les règles Firestore
   aglPattern: /AGL[A-Z0-9\-_.]*/i, // forme du numéro à extraire du QR code
   photoMaxPx: 1600,           // taille max des photos conservées (côté le plus long)
   photoQualite: 0.8,          // qualité JPEG
@@ -29,8 +29,8 @@ const CONFIG = {
   tilesGoogleHybrid: "https://mt{s}.google.com/vt/lyrs=y&hl=fr&x={x}&y={y}&z={z}",
 
   /* Google Drive : colle ici l'ID client OAuth (le même que l'appli Réception convient). Vide = désactivé. */
-  googleClientId: "",
-  driveRootFolder: "Suivi chantier – Photos",
+  googleClientId: "734505139865-21muljot9qh753dg46f98q2caf61q4b0.apps.googleusercontent.com",
+  driveRootFolder: "Fonroche Field",
 
   /* Base partagée (Firebase) : colle ici la configuration de ton projet Firebase (voir README, étape « Base partagée »).
      Laisse apiKey vide = l'appli reste 100 % locale (comme l'étape 1). */

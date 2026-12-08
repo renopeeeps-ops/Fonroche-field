@@ -65,7 +65,7 @@ L'écran n'est pas rafraîchi pendant que tu écris dans un champ.
 
 ## Google Drive (photos et exports)
 
-Arborescence : `Suivi chantier – Photos / <commune - chantier> / <candélabre> / <candélabre> - 02 Massif - 1.jpg` et, pour les réserves, `… / Réserves / R-001 / R-001 (PC-002) - constat - 1.jpg`.
+Arborescence : `Fonroche Field / <commune - chantier> / <candélabre> / <candélabre> - 02 Massif - 1.jpg` et, pour les réserves, `… / Réserves / R-001 / R-001 (PC-002) - constat - 1.jpg`.
 Active-le en collant ton **ID client OAuth** dans `js/core.js` (`googleClientId`), comme pour l'appli Réception (même adresse `https://TON-PSEUDO.github.io`).
 
 - Les photos prises hors connexion sont mises en file d'attente et envoyées **quand l'appli est ouverte** et le réseau revenu (limite des navigateurs, surtout iPhone).
