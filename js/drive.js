@@ -56,7 +56,10 @@ function requestToken(interactive) {
 }
 async function driveApi(path, token, init = {}) {
   const r = await fetch("https://www.googleapis.com" + path, { ...init, headers: { Authorization: "Bearer " + token, ...(init.headers || {}) } });
-  if (!r.ok) { const e = new Error("erreur Google Drive " + r.status); e.status = r.status; if (r.status === 401) dropToken(); throw e; }
+  if (!r.ok) {
+    let why = ""; try { const j = await r.json(); why = (j.error && (j.error.message || j.error.status)) || ""; } catch {}
+    const e = new Error("erreur Google Drive " + r.status + (why ? " – " + why.slice(0, 160) : "")); e.status = r.status; if (r.status === 401) dropToken(); throw e;
+  }
   return r.json();
 }
 const qEsc = (s) => s.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
@@ -203,7 +206,7 @@ async function refreshOutbox() {
 }
 function reportFlush(r) {
   if (r.busy) return;
-  if (r.err && r.left) toast(`⚠️ Google Drive : envoi interrompu, ${r.left} fichier(s) restent en attente`);
+  if (r.err && r.left) toast(`⚠️ Google Drive : envoi interrompu, ${r.left} fichier(s) restent en attente — ${r.err.message || "erreur"}`, 12000);
   else if (r.sent) toast(`📁 ${r.sent} fichier${r.sent > 1 ? "s" : ""} envoyé${r.sent > 1 ? "s" : ""} sur Google Drive`);
 }
 async function manualFlush() { // clic = fenêtre Google autorisée

@@ -2,7 +2,7 @@
    Fichiers de l'appli : réseau d'abord (toujours à jour), copie locale en secours.
    Fonds de carte : gardés au fil de l'eau (zones déjà consultées) pour rester visibles hors connexion.
    Après une modification du code, change VERSION pour forcer la mise à jour du cache. */
-const VERSION = 'v35';
+const VERSION = 'v36';
 const CACHE = 'suivi-chantier-' + VERSION;
 const TILES = 'suivi-chantier-tiles';
 const OCR = 'suivi-chantier-ocr'; // lecture du texte (OCR) : gros fichiers, gardés d'une version à l'autre
