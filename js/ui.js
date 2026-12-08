@@ -999,13 +999,24 @@ function pwForm() { // changer son mot de passe (ancien + nouveau), ou recevoir 
     el("button", { type: "button", class: "small", onclick: () => { box.hidden = true; } }, "Annuler")));
   return el("div", {}, el("div", { class: "btns" }, el("button", { type: "button", onclick: () => { box.hidden = !box.hidden; } }, "🔑 Changer mon mot de passe")), box);
 }
+function driveCon() { // connexion / test du Drive
+  const msg = el("p", { class: "hint" }, tokenValid() ? "✅ Connecté à Google Drive pour cette session." : "Pas encore connecté : la fenêtre Google s’ouvre au premier envoi, ou avec ce bouton.");
+  return el("div", {}, el("div", { class: "btns" }, el("button", { type: "button", onclick: async (e) => {
+    e.target.disabled = true; msg.style.color = "";
+    try { const t = await getDriveToken(true); const f = await ensurePath(t, [CONFIG.driveRootFolder]); msg.style.color = "var(--green)"; msg.textContent = `✅ Connecté. Dossier « ${CONFIG.driveRootFolder} » prêt dans ton Drive.`;
+      msg.append(" ", el("a", { href: f.url, target: "_blank", rel: "noopener" }, "Ouvrir")); }
+    catch (x) { msg.style.color = "var(--red)"; msg.textContent = "⚠️ " + (x.message || "échec de la connexion Google"); }
+    e.target.disabled = false;
+  } }, "🔗 Connecter / tester mon Drive")), msg);
+}
 async function viewMe() {
   setHeader("Mon profil", "Réglages de l’application", "#/");
   const app = $("#app"), cards = {}, put = (k, n) => { cards[k] = n; };
   if (!Auth.on) put("nom", el("div", { class: "card" }, el("h2", {}, "Qui prend les photos ?"),
     el("label", {}, "Ton nom (inscrit sur chaque photo)", el("input", { value: getAuteur(), placeholder: "ex. Jean Dupont", oninput: (e) => setAuteur(e.target.value.trim()) }))));
   put("drive", el("div", { class: "card" }, el("h2", {}, "☁️ Google Drive"),
-    driveEnabled() ? el("label", { class: "check" }, el("input", { type: "checkbox", checked: driveWanted(), onchange: (e) => setDriveWanted(e.target.checked) }), "Envoyer automatiquement les photos et exports sur Drive")
+    driveEnabled() ? el("div", {}, el("label", { class: "check" }, el("input", { type: "checkbox", checked: driveWanted(), onchange: (e) => setDriveWanted(e.target.checked) }), "Envoyer automatiquement les photos et exports sur Drive"),
+      driveCon())
       : el("p", { class: "hint" }, "Non activé : renseigne googleClientId dans js/core.js (voir README).")));
   if (Auth.on) {
     const mine = chantiers.filter((c) => c.members && c.members[Auth.uid]);
