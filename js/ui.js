@@ -325,7 +325,7 @@ function viewMap(c) {
   const gpsPole = async () => {
     try {
       const pos = await withBusy(() => getPosFine(), "Recherche de la position…");
-      const p = newPole(c.id, nextCode(c.id)); p.lat = pos.lat; p.lng = pos.lng;
+      const p = newPoleG(c.id); p.lat = pos.lat; p.lng = pos.lng;
       await savePole(p); poles.push(p); toast(`Candélabre ${p.code} créé à ta position (±${pos.acc} m)`); select(p.id);
     } catch (e) { toast("⚠️ " + e.message, 5000); }
   };
@@ -484,19 +484,22 @@ function viewMap(c) {
 
   /* Ajouter un point en touchant la carte */
   const placeDraft = (ll) => {
-    const codeIn = el("input", { value: nextCode(c.id), "aria-label": "Code du candélabre" }), coords = el("div", { class: "hint" });
+    const gamSel = el("select", {}, ...MAST.gammes.map((g) => el("option", { value: g }, g))); gamSel.value = lastGamme[c.id] || MAST.gammes[0];
+    const defCode = () => gamSel.value.toUpperCase() + "-" + nextNum(c.id);
+    const codeIn = el("input", { value: defCode(), "aria-label": "Code du candélabre" }); gamSel.onchange = () => { codeIn.value = defCode(); };
+    const coords = el("div", { class: "hint" });
     const upd = () => { const q = draft.getLatLng(); coords.textContent = `${q.lat.toFixed(6)}, ${q.lng.toFixed(6)} — déplace le point pour affiner`; };
     const create = async () => {
-      const q = draft.getLatLng(), code = codeIn.value.trim() || nextCode(c.id);
+      const q = draft.getLatLng(), code = codeIn.value.trim() || defCode();
       if (polesOf(c.id).some((x) => x.code === code)) return toast(`⚠️ Le code ${code} existe déjà`);
-      const p = newPole(c.id, code); p.lat = +q.lat.toFixed(7); p.lng = +q.lng.toFixed(7); await savePole(p); poles.push(p);
+      const p = newPoleG(c.id, gamSel.value); p.code = code; p.lat = +q.lat.toFixed(7); p.lng = +q.lng.toFixed(7); await savePole(p); poles.push(p);
       setAdding(false); toast(`Candélabre ${code} ajouté`); select(p.id);
     };
     const toRes = () => { const q = draft.getLatLng(); setAdding(false); selId = null; mapSel[c.id] = null; draw(); openSub({ t: "rnew", poleId: "-", lat: q.lat.toFixed(7), lng: q.lng.toFixed(7) }); };
     const res = addKind === "res";
     const pop = res ? el("div", { class: "pop" }, el("b", {}, "Nouvelle réserve"), coords,
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: toRes }, "⚠️ Créer la réserve ici"), el("button", { type: "button", class: "small", onclick: () => setAdding(false) }, "Annuler")))
-    : el("div", { class: "pop" }, el("b", {}, "Nouveau point"), el("label", {}, "Code", codeIn), coords,
+    : el("div", { class: "pop" }, el("b", {}, "Nouveau point"), el("label", {}, "Gamme", gamSel), el("label", {}, "Code", codeIn), coords,
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: create }, "✅ Candélabre"),
         el("button", { type: "button", class: "small", onclick: () => { const q = draft.getLatLng(); setAdding(false); selId = null; mapSel[c.id] = null; draw(); openSub({ t: "rnew", poleId: "-", lat: q.lat.toFixed(7), lng: q.lng.toFixed(7) }); } }, "⚠️ Réserve")));
     L.DomEvent.disableClickPropagation(pop);
@@ -605,7 +608,7 @@ function viewList(c) {
   const sum = el("summary", {}, "🔎 Filtres");
   const det = el("details", { class: "filtdet" }, sum, filterPanel(c, draw)); det.open = filtCount(f) > 0;
   app.append(canAdmin(c) ? el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: async () => {
-    const p = newPole(c.id, nextCode(c.id)); await savePole(p); poles.push(p); go(`#/p/${p.id}`);
+    const p = newPoleG(c.id); await savePole(p); poles.push(p); go(`#/p/${p.id}`);
   } }, "＋ Ajouter un candélabre")) : null, det, count, holder);
   draw();
 }
@@ -669,13 +672,13 @@ function viewInfos(c) {
     el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: () => csvIn.click() }, "📥 Choisir un fichier CSV"), el("button", { type: "button", onclick: downloadCsvTemplate }, "Télécharger un modèle"), csvIn)));
 
   /* Création en série */
-  const pre = el("input", { type: "text", value: CONFIG.codePrefix }), cnt = el("input", { type: "number", min: 1, max: 500, value: 10, inputmode: "numeric" });
+  const pre = el("select", {}, ...MAST.gammes.map((g) => el("option", { value: g }, g))),  cnt = el("input", { type: "number", min: 1, max: 500, value: 10, inputmode: "numeric" });
   app.append(el("div", { class: "card" }, el("h2", {}, "Créer des candélabres en série"),
     el("p", { class: "hint" }, "Ils seront créés sans position : tu les placeras sur le terrain (bouton « Position actuelle » de chaque fiche) ou les ajouteras directement depuis la carte."),
-    el("div", { class: "grid" }, el("label", {}, "Préfixe du code", pre), el("label", {}, "Nombre à créer", cnt)),
+    el("div", { class: "grid" }, el("label", {}, "Gamme", pre), el("label", {}, "Nombre à créer", cnt)),
     el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: async () => {
-      const n = Math.min(500, Math.max(1, parseInt(cnt.value) || 0)), prefix = pre.value.trim() || CONFIG.codePrefix;
-      for (let i = 0; i < n; i++) { const p = newPole(c.id, nextCode(c.id, prefix)); await savePole(p); poles.push(p); }
+      const n = Math.min(500, Math.max(1, parseInt(cnt.value) || 0)), g = pre.value;
+      for (let i = 0; i < n; i++) { const p = newPoleG(c.id, g); await savePole(p); poles.push(p); }
       toast(`${n} candélabre(s) créé(s)`); go(`#/c/${c.id}/list`);
     } }, "Créer"))));
 
