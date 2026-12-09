@@ -110,7 +110,7 @@ button.small{padding:6px 10px;font-size:.85rem}
 .stepcfg .full{grid-column:1/-1}
 
 /* ---- Visionneuse photo ---- */
-#viewer{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px}
+#viewer{position:fixed;inset:0;z-index:4000;background:rgba(0,0,0,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px}
 #viewer img{max-width:100%;max-height:82vh;object-fit:contain}
 #viewer p{color:#fff;font-size:.85rem;margin:10px 0 0;text-align:center}
 #viewer button{position:absolute;top:12px;right:12px;font-size:1.4rem}
@@ -296,3 +296,8 @@ body.mapwide main{max-width:none;padding-left:8px;padding-right:8px}
 
 body.gate::before{content:"";position:fixed;inset:0;background:var(--navy);z-index:80}
 body.gate #login{z-index:85}
+
+.photo .x.rep{right:auto;left:3px}
+.assignpick .chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}
+.assignpick .x2{background:none;border:0;color:inherit;padding:0 0 0 4px;font:inherit;cursor:pointer}
+.assignpick select{margin-top:4px}

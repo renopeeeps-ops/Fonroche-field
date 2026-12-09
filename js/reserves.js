@@ -7,7 +7,12 @@ const RES_LABEL = { ouverte: "Ouverte", traitee: "Traitée – à valider", vali
 const RES_STATUT = RES_LABEL;
 const resColor = { ouverte: "#c0392b", traitee: "#E8801A", validee: "#2e9e5b" };
 const openReserves = (list) => list.filter((r) => r.statut !== "validee");
-const reservesOf = (cid) => reserves.filter((r) => r.chantierId === cid);
+const reservesOf = (cid) => { // un installateur « restreint » ne voit que les réserves qui lui sont affectées (ou à son entreprise) ou posées sur ses candélabres
+  const c = chantierById(cid), all = reserves.filter((r) => r.chantierId === cid);
+  if (!(c && roleOf(c) === "poseur" && isRestricted(c, Auth.uid))) return all;
+  return all.filter((r) => assignedTo(r, Auth.uid, Auth.company) || (r.kind === "candelabre" && (() => { const p = poleById(r.poleId); return p && assignedToMe(p); })()));
+};
+const resAssignNames = (r) => accountNames(r.assign || [], []).concat((r.assignCo || []).map((k) => "🏢 " + companyName(k))).concat(r.assigne ? [r.assigne] : []).join(", ");
 const reservesOfPole = (pid) => reserves.filter((r) => r.poleId === pid && r.kind === "candelabre");
 const isOpenRes = (r) => r.statut !== "validee";
 const resPlace = (r) => { const p = r.kind === "candelabre" && poleById(r.poleId); return p ? p.code : (r.titre || "Autre point"); };
@@ -18,18 +23,45 @@ function nextReserveCode(cid) {
 function addHisto(r, action, comment = "") { r.histo = r.histo || {}; r.histo[uid()] = { date: nowIso(), auteur: getAuteur() || "—", action, comment }; }
 function newReserve(c, o) {
   return { id: uid(), chantierId: c.id, code: nextReserveCode(c.id), kind: o.kind, poleId: o.kind === "candelabre" ? o.poleId : "", titre: o.titre || "",
-    description: o.description || "", gravite: o.gravite || "Majeure", statut: "ouverte", assigne: o.assigne || "", lat: o.lat ?? "", lng: o.lng ?? "",
+    description: o.description || "", gravite: o.gravite || "Majeure", statut: "ouverte", assign: o.assign || [], assignCo: o.assignCo || [], cycle: 1, lat: o.lat ?? "", lng: o.lng ?? "",
     createdBy: getAuteur(), histo: {}, created: Date.now(), updated: Date.now() };
 }
 const resPos = (r) => { // position utile : celle de la réserve, sinon celle du candélabre
   if (hasPos(r)) return { lat: +r.lat, lng: +r.lng };
   const p = r.kind === "candelabre" && poleById(r.poleId); return p && hasPos(p) ? { lat: +p.lat, lng: +p.lng } : null;
 };
-const resBadge = (r) => el("span", { class: `badge r-${r.statut}` }, RES_LABEL[r.statut]);
+const resBadge = (r, c) => { // l'installateur voit « En cours de traitement par la maîtrise d'ouvrage » tant que l'admin n'a pas validé
+  const cc = c || chantierById(r.chantierId), inst = cc && !canAdmin(cc);
+  return el("span", { class: `badge r-${r.statut}` }, inst && r.statut === "traitee" ? "⏳ En cours de traitement par la maîtrise d’ouvrage" : RES_LABEL[r.statut]);
+};
+/* Sélecteur « À reprendre par » : personnes de l'équipe + entreprises du chantier (comme pour les candélabres) */
+function assignPicker(c, o, onChange, readOnly = false) {
+  const box = el("div", { class: "assignpick" });
+  const team = [...new Set([...Object.keys(c.members || {}), ...users.filter((u) => u.company && (c.companyIds || []).includes(u.company)).map((u) => u.id)])];
+  const draw = () => {
+    box.replaceChildren();
+    const tags = [...(o.assign || []).map((id) => ({ k: "assign", id, l: "👤 " + userName(id) })), ...(o.assignCo || []).map((id) => ({ k: "assignCo", id, l: "🏢 " + companyName(id) }))];
+    box.append(tags.length ? el("div", { class: "chips" }, ...tags.map((t) => el("span", { class: "chip on" }, t.l, readOnly ? null : el("button", { type: "button", class: "x2", "aria-label": "Retirer", onclick: () => { o[t.k] = o[t.k].filter((i) => i !== t.id); draw(); onChange && onChange(); } }, " ✕"))))
+      : el("p", { class: "hint" }, "Non affectée."));
+    if (readOnly) return;
+    const opts = [...(c.companyIds || []).filter((k) => !(o.assignCo || []).includes(k)).map((k) => el("option", { value: "co:" + k }, "🏢 " + companyName(k))),
+      ...team.filter((id) => !(o.assign || []).includes(id)).map((id) => el("option", { value: id }, "👤 " + userName(id)))];
+    if (!opts.length) return;
+    const sel = el("select", {}, el("option", { value: "" }, "＋ Affecter à…"), ...opts);
+    sel.onchange = () => {
+      const v = sel.value; if (!v) return;
+      if (v.startsWith("co:")) { o.assignCo = [...(o.assignCo || []), v.slice(3)]; toast(`Affectée à ${companyName(v.slice(3))} — comptes : ${accountNames([], [v.slice(3)]).join(", ") || "aucun compte rattaché"}`, 6000); }
+      else o.assign = [...(o.assign || []), v];
+      draw(); onChange && onChange();
+    };
+    box.append(sel);
+  };
+  draw(); return box;
+}
 const graviteBadge = (g) => el("span", { class: "grav g-" + String(g).toLowerCase() }, g);
 
 async function storeReservePhoto(c, r, phase, comp, pos, auteur) {
-  const m = { id: uid(), reserveId: r.id, poleId: r.poleId || "", chantierId: c.id, phase, date: nowIso(), auteur,
+  const m = { id: uid(), reserveId: r.id, poleId: r.poleId || "", chantierId: c.id, phase, round: phase === "correction" ? (r.cycle || 1) : 0, date: nowIso(), auteur,
     lat: pos ? pos.lat : "", lng: pos ? pos.lng : "", acc: pos ? pos.acc : "", driveId: "" };
   await savePhoto(m, await comp.blob.arrayBuffer());
   await enqueueReservePhoto(c, r, m);
@@ -65,7 +97,7 @@ function viewReserves(c) {
       holder.append(el("a", { class: `res-row r-${r.statut}`, href: `#/r/${r.id}` },
         el("div", { class: "res-top" }, el("b", {}, r.code), el("span", { class: "res-where" }, (r.kind === "candelabre" ? "🔗 " : "📌 ") + resPlace(r)), graviteBadge(r.gravite)),
         el("div", { class: "res-desc" }, r.description || (r.kind === "autre" ? r.titre : "(sans description)")),
-        el("div", { class: "res-bot" }, resBadge(r), el("span", { class: "hint" }, `${n} photo${n > 1 ? "s" : ""}${r.assigne ? " · " + r.assigne : ""} · ${frDate(r.created)}`))));
+        el("div", { class: "res-bot" }, resBadge(r, c), el("span", { class: "hint" }, `${n} photo${n > 1 ? "s" : ""}${resAssignNames(r) ? " · " + resAssignNames(r) : ""} · ${frDate(r.created)}`))));
     }
   };
   const cnt = (f) => all.filter((r) => f === "open" ? r.statut === "ouverte" : r.statut === f).length;
@@ -96,7 +128,7 @@ async function viewReserveNew(c, poleId, qLat, qLng, host = null) {
   const lat = el("input", { inputmode: "decimal", placeholder: "Latitude" }), lng = el("input", { inputmode: "decimal", placeholder: "Longitude" });
   const grav = el("select", {}, ...CONFIG.gravites.map((g) => el("option", { value: g }, g))); grav.value = "Majeure";
   const desc = el("textarea", { placeholder: "Décris le défaut constaté (ce qui n’est pas conforme, ce qu’il faut reprendre…)" });
-  const assigne = el("input", { value: c.poseur || "", placeholder: "Installateur / entreprise qui doit reprendre" });
+  const draftA = { assign: [], assignCo: [] }, assigne = assignPicker(c, draftA);
   const secPole = el("div", { class: "full" }, el("label", {}, "Candélabre concerné", sel));
   const secAutre = el("div", { class: "full" }, el("label", {}, "Intitulé du point", titre), el("label", { style: "margin-top:8px" }, "Position GPS", el("div", { class: "row" }, lat, lng)),
     el("div", { class: "btns" }, el("button", { type: "button", onclick: async () => {
@@ -130,7 +162,7 @@ async function viewReserveNew(c, poleId, qLat, qLng, host = null) {
 
   app.append(el("div", { class: "card" }, el("h2", {}, "Où est le problème ?"), el("div", { class: "chips" }, btnC, btnA), el("div", { class: "grid" }, secPole, secAutre)),
     el("div", { class: "card" }, el("h2", {}, "Le défaut"),
-      el("div", { class: "grid" }, el("label", {}, "Gravité", grav), el("label", {}, "À reprendre par", assigne), el("label", { class: "full" }, "Description", desc))),
+      el("div", { class: "grid" }, el("label", {}, "Gravité", grav), el("div", { class: "full" }, el("label", {}, "À reprendre par (entreprises et/ou personnes)"), assigne), el("label", { class: "full" }, "Description", desc))),
     el("div", { class: "card" }, el("h2", {}, "📷 Photos du constat"), thumbs,
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: () => cam.click() }, "📷 Prendre une photo"), el("button", { type: "button", class: "small", onclick: () => gal.click() }, "🖼️ Galerie"), cam, gal)),
     el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: async () => {
@@ -139,7 +171,7 @@ async function viewReserveNew(c, poleId, qLat, qLng, host = null) {
       if (!desc.value.trim() && !drafts.length) return toast("Ajoute une description ou au moins une photo");
       const auteur = askAuteur();
       const a = parseFloat(String(lat.value).replace(",", ".")), b = parseFloat(String(lng.value).replace(",", "."));
-      const r = newReserve(c, { kind, poleId: sel.value, titre: titre.value.trim(), description: desc.value.trim(), gravite: grav.value, assigne: assigne.value.trim(),
+      const r = newReserve(c, { kind, poleId: sel.value, titre: titre.value.trim(), description: desc.value.trim(), gravite: grav.value, assign: draftA.assign, assignCo: draftA.assignCo,
         lat: kind === "autre" && !isNaN(a) ? a : "", lng: kind === "autre" && !isNaN(b) ? b : "" });
       addHisto(r, "Réserve créée");
       await withBusy(async () => {
@@ -160,67 +192,76 @@ async function setStatut(r, statut, action) {
 }
 function viewReserve(r, host = null) {
   const c = chantierById(r.chantierId), app = host || $("#app"), pole = r.kind === "candelabre" ? poleById(r.poleId) : null;
+  const adm = canAdmin(c), ro = !adm; // l'installateur est en lecture seule sur la fiche
   if (!host) setHeader(r.code, `${resPlace(r)} · ${c.nom || "Chantier"}`, `#/c/${c.id}/reserves`);
-  const pos = resPos(r);
+  const pos = resPos(r), cyc = r.cycle || 1;
 
   /* Informations */
   const info = el("div", { class: "grid" });
-  if (r.kind === "autre") info.append(el("label", { class: "full" }, "Intitulé du point", el("input", { value: r.titre, onchange: async (e) => { r.titre = e.target.value.trim(); await saveReserve(r); } })));
+  if (r.kind === "autre") info.append(el("label", { class: "full" }, "Intitulé du point", el("input", { value: r.titre, disabled: ro, onchange: async (e) => { r.titre = e.target.value.trim(); await saveReserve(r); } })));
   else info.append(el("div", { class: "full" }, el("div", { class: "hint" }, "Lié au candélabre"), pole
     ? (host ? el("button", { type: "button", onclick: () => host._nav.back(pole.id) }, "🔗 " + pole.code + (pole.agl ? " · " + pole.agl : ""))
       : el("a", { href: `#/p/${pole.id}` }, el("button", { type: "button" }, "🔗 " + pole.code + (pole.agl ? " · " + pole.agl : ""))))
     : el("p", { class: "hint" }, "(candélabre supprimé)")));
   info.append(
-    el("label", {}, "Gravité", el("select", { onchange: async (e) => { r.gravite = e.target.value; await saveReserve(r); } },
+    el("label", {}, "Gravité", el("select", { disabled: ro, onchange: async (e) => { r.gravite = e.target.value; await saveReserve(r); } },
       ...CONFIG.gravites.map((g) => el("option", { value: g, selected: g === r.gravite }, g)))),
-    el("label", {}, "À reprendre par", el("input", { value: r.assigne || "", onchange: async (e) => { r.assigne = e.target.value.trim(); await saveReserve(r); } })),
-    el("label", { class: "full" }, "Description", el("textarea", { value: r.description || "", onchange: async (e) => { r.description = e.target.value; await saveReserve(r); } })));
+    el("div", {}, el("label", {}, "À reprendre par"), ro ? (resAssignNames(r) ? el("p", {}, resAssignNames(r)) : el("p", { class: "hint" }, "—"))
+      : assignPicker(c, r, async () => { await saveReserve(r); })),
+    el("label", { class: "full" }, "Description", el("textarea", { value: r.description || "", disabled: ro, onchange: async (e) => { r.description = e.target.value; await saveReserve(r); } })));
   if (r.kind === "autre") {
-    const lat = el("input", { value: r.lat, inputmode: "decimal", placeholder: "Latitude" }), lng = el("input", { value: r.lng, inputmode: "decimal", placeholder: "Longitude" });
+    const lat = el("input", { value: r.lat, inputmode: "decimal", placeholder: "Latitude", disabled: ro }), lng = el("input", { value: r.lng, inputmode: "decimal", placeholder: "Longitude", disabled: ro });
     const sp = async () => { const a = parseFloat(String(lat.value).replace(",", ".")), b = parseFloat(String(lng.value).replace(",", ".")); r.lat = isNaN(a) ? "" : a; r.lng = isNaN(b) ? "" : b; await saveReserve(r); };
     lat.addEventListener("change", sp); lng.addEventListener("change", sp);
     info.append(el("div", { class: "full" }, el("label", {}, "Position GPS"), el("div", { class: "row", style: "margin-top:4px" }, lat, lng),
-      el("div", { class: "btns" }, el("button", { type: "button", onclick: async () => {
+      ro ? null : el("div", { class: "btns" }, el("button", { type: "button", onclick: async () => {
         try { const p = await withBusy(() => getPosFine(), "Recherche de la position…"); r.lat = p.lat; r.lng = p.lng; await saveReserve(r); lat.value = p.lat; lng.value = p.lng; toast(`📍 Position enregistrée (±${p.acc} m)`); } catch (e) { toast("⚠️ " + e.message, 5000); }
       } }, "📍 Position actuelle"))));
   }
-  app.append(el("div", { class: "card" }, el("div", { class: "row" }, resBadge(r), graviteBadge(r.gravite), el("span", { class: "hint", style: "margin-left:auto" }, `créée le ${frDate(r.created)}${r.createdBy ? " par " + r.createdBy : ""}`)),
+  app.append(el("div", { class: "card" }, el("div", { class: "row" }, resBadge(r, c), graviteBadge(r.gravite), el("span", { class: "hint", style: "margin-left:auto" }, `créée le ${frDate(r.created)}${r.createdBy ? " par " + r.createdBy : ""}`)),
     el("div", { style: "margin-top:12px" }, info),
     pos ? el("div", { class: "btns" }, el("a", { href: `https://www.google.com/maps?q=${pos.lat},${pos.lng}`, target: "_blank", rel: "noopener" }, el("button", { type: "button" }, "🧭 Ouvrir dans Maps"))) : null));
 
-  /* Actions de statut */
-  const acts = el("div", { class: "btns" });
-  if (r.statut === "ouverte") acts.append(el("button", { class: "primary", type: "button", onclick: async () => {
-    if (!metasOfReserve(r.id, "correction").length) { if (!canAdmin(chantierById(r.chantierId))) return toast("Ajoute d’abord une photo de correction"); if (!confirm("Aucune photo de correction n’a été ajoutée. Marquer quand même la réserve comme traitée ?")) return; }
-    setStatut(r, "traitee", "Marquée comme traitée");
-  } }, "🔧 Marquer comme traitée"));
-  const adm = canAdmin(chantierById(r.chantierId));
-  if (r.statut === "traitee" && adm) acts.append(el("button", { class: "primary", type: "button", onclick: () => setStatut(r, "validee", "Validée – réserve levée") }, "✅ Valider et clôturer"),
-    el("button", { type: "button", onclick: () => setStatut(r, "ouverte", "Rouverte – correction insuffisante") }, "↩️ Rouvrir"));
-  if (r.statut === "validee" && adm) acts.append(el("button", { type: "button", onclick: () => setStatut(r, "ouverte", "Rouverte") }, "↩️ Rouvrir la réserve"));
-  app.append(el("div", { class: "card" }, el("h2", {}, "Suivi"), acts,
-    el("p", { class: "hint" }, "L’installateur traite la réserve (photo de correction) ; le contrôleur la valide. Tout le monde voit l’état en direct.")));
-
-  /* Photos */
-  for (const [phase, title] of [["constat", "📷 Photos du constat"], ["correction", "🔧 Photos de la correction"]]) {
-    const ms = metasOfReserve(r.id, phase);
+  /* Photos : constat, puis une série de photos de correction par tour (n°1, n°2…) */
+  const photoCard = (phase, title, round) => {
+    const ms = metasOfReserve(r.id, phase).filter((m) => phase !== "correction" || (m.round || 1) === round);
+    const locked = phase === "correction" && round !== cyc, canAdd = adm ? !locked : phase === "constat" ? !ms.length : (r.statut === "ouverte" && !locked);
     const cam = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; addReservePhotos(r, c, phase, f); } });
     const gal = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; addReservePhotos(r, c, phase, f); } });
-    app.append(el("div", { class: "card" }, el("h2", {}, title),
-      el("div", { class: "photos" }, ...ms.map((m) => photoThumb(m, `${r.code} · ${phase} · ${frDate(m.date)}${m.auteur ? " · " + m.auteur : ""}`, async () => {
-        if (!confirm("Supprimer cette photo ?")) return; await deletePhoto(m); refreshView();
-      }))),
-      el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: () => cam.click() }, "📷 Prendre une photo"), el("button", { type: "button", class: "small", onclick: () => gal.click() }, "🖼️ Galerie"), cam, gal)));
-  }
+    return el("div", { class: "card" }, el("h2", {}, title),
+      ms.length ? null : el("p", { class: "hint" }, phase === "constat" ? "Aucune photo du constat." : "Aucune photo de correction pour ce tour."),
+      el("div", { class: "photos" }, ...ms.map((m) => photoThumb(m, `${r.code} · ${phase}${phase === "correction" ? " n°" + round : ""} · ${frDate(m.date)}${m.auteur ? " · " + m.auteur : ""}`,
+        canEditPhoto(m) ? async () => { if (!confirm("Supprimer cette photo de l’application ? (la copie sur Drive est conservée)")) return; await deletePhoto(m); refreshView(); } : null, canEditPhoto(m) ? m : null))),
+      canAdd ? el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: () => cam.click() }, "📷 Prendre une photo"), el("button", { type: "button", class: "small", onclick: () => gal.click() }, "🖼️ Galerie"), cam, gal) : null);
+  };
+  app.append(photoCard("constat", "📷 Photos du constat", 0));
+  for (let k = 1; k <= cyc; k++) app.append(photoCard("correction", `🔧 Photos de la correction n°${k}` + (k < cyc ? " (tour précédent)" : ""), k));
 
-  /* Historique */
+  /* Suivi : boutons placés après les photos de correction */
+  const acts = el("div", { class: "btns" });
+  const hasCorr = () => metasOfReserve(r.id, "correction").some((m) => (m.round || 1) === cyc);
+  const reopen = (txt) => async () => { const cm = prompt(`${txt} — commentaire (facultatif) :`, ""); if (cm === null) return; askAuteur(); r.statut = "ouverte"; r.cycle = cyc + 1; addHisto(r, `${txt} (correction n°${r.cycle} demandée)`, cm.trim()); await saveReserve(r); toast(`Réserve ${r.code} rouverte : l’installateur peut ajouter la correction n°${r.cycle}`, 5000); refreshView(); };
+  const markDone = () => { if (!hasCorr()) { if (!adm) return toast("Ajoute d’abord une photo de correction"); if (!confirm("Aucune photo de correction n’a été ajoutée. Marquer quand même la réserve comme traitée ?")) return; } setStatut(r, "traitee", "Marquée comme traitée"); };
+  const validate = () => setStatut(r, "validee", "Validée – réserve levée");
+  let note = "";
+  if (adm) {
+    if (r.statut === "ouverte") acts.append(el("button", { class: "primary", type: "button", onclick: markDone }, "🔧 Marquer comme traitée"), el("button", { type: "button", onclick: validate }, "✅ Valider et clôturer"));
+    else if (r.statut === "traitee") acts.append(el("button", { class: "primary", type: "button", onclick: validate }, "✅ Valider et clôturer"), el("button", { type: "button", onclick: reopen("Rouverte – correction insuffisante") }, "↩️ Rouvrir"));
+    else acts.append(el("button", { type: "button", onclick: reopen("Rouverte") }, "↩️ Rouvrir la réserve"));
+    note = "L’installateur ajoute sa photo de correction et marque la réserve comme traitée ; l’administrateur la valide ou la rouvre (un nouveau tour de correction s’ouvre alors).";
+  } else if (r.statut === "ouverte") { acts.append(el("button", { class: "primary", type: "button", onclick: markDone }, "🔧 Marquer comme traitée")); note = `Ajoute ta photo de correction n°${cyc} ci-dessus, puis marque la réserve comme traitée.`; }
+  else if (r.statut === "traitee") note = "⏳ En cours de traitement par la maîtrise d’ouvrage.";
+  else note = "✅ Réserve validée.";
+  app.append(el("div", { class: "card" }, el("h2", {}, "Suivi"), acts.children.length ? acts : null, el("p", { class: "hint" }, note)));
+
+  /* Historique (suppression de la réserve : administrateurs uniquement) */
   const hist = Object.entries(r.histo || {}).map(([id, h]) => ({ id, ...h })).sort((a, b) => String(b.date).localeCompare(String(a.date)));
   app.append(el("div", { class: "card" }, el("h2", {}, "Historique"),
     hist.length ? el("div", { class: "histo" }, ...hist.map((h) => el("div", { class: "hl" }, el("b", {}, h.action), el("span", { class: "hint" }, ` — ${frDate(h.date)} · ${h.auteur}`), h.comment ? el("div", {}, h.comment) : null)))
       : el("p", { class: "hint" }, "Aucun événement."),
-    el("div", { class: "btns" }, el("button", { class: "danger", type: "button", onclick: async () => {
+    adm ? el("div", { class: "btns" }, el("button", { class: "danger", type: "button", onclick: async () => {
       if (!confirm(`Supprimer définitivement la réserve ${r.code} et ses photos ?`)) return;
       await withBusy(async () => { for (const m of metasOfReserve(r.id)) await deletePhoto(m); await DB.del("reserves", r.id); hooks.remove("reserves", r.id); reserves = reserves.filter((x) => x.id !== r.id); }, "Suppression…");
       refreshOutbox(); toast("Réserve supprimée"); if (host) host._nav.back(r.poleId); else go(`#/c/${c.id}/reserves`);
-    } }, "🗑️ Supprimer la réserve"))));
+    } }, "🗑️ Supprimer la réserve")) : null));
 }

@@ -41,10 +41,12 @@ function askAuteur() {
   if (!a && !Auth.on) { a = (prompt("Ton nom (il sera inscrit sur chaque photo et chaque action) :") || "").trim(); if (a) setAuteur(a); }
   return a;
 }
-function photoThumb(m, caption, onDelete) { // vignette : photo locale, sinon téléchargée depuis Drive (prise sur un autre téléphone)
+function photoThumb(m, caption, onDelete, replaceM) { // vignette : photo locale, sinon téléchargée depuis Drive (prise sur un autre téléphone)
   const img = el("img", { alt: "" });
   const box = el("div", { class: "photo" }, img, m.lat !== "" && m.lat != null ? el("span", { class: "gps" }, "📍") : null,
-    onDelete ? el("button", { class: "x", type: "button", "aria-label": "Supprimer la photo", onclick: (ev) => { ev.stopPropagation(); onDelete(); } }, "✕") : null);
+    onDelete ? el("button", { class: "x", type: "button", "aria-label": "Supprimer la photo", onclick: (ev) => { ev.stopPropagation(); onDelete(); } }, "✕") : null,
+    replaceM ? el("button", { class: "x rep", type: "button", "aria-label": "Remplacer la photo", title: "Remplacer la photo (le fichier Drive est remplacé)", onclick: (ev) => { ev.stopPropagation(); const f = el("input", { type: "file", accept: "image/*" });
+      f.onchange = async () => { if (!f.files[0]) return; try { await withBusy(() => replacePhoto(replaceM, f.files[0]), "Remplacement…"); toast("Photo remplacée"); await rerender(); autoFlush(); } catch (e) { toast("⚠️ " + e.message); } }; f.click(); } }, "↻") : null);
   let url = null;
   const fill = async (interactive) => {
     try {
@@ -169,8 +171,9 @@ function assignDialog(c, ids, done) {
   const ov = el("div", { class: "modal-ov" }, el("div", { class: "modal" }, el("h2", {}, `👷 Affecter ${ids.length} candélabre(s)`),
     team.length ? el("label", {}, "À", who) : el("p", { class: "hint" }, "Ajoute d’abord des personnes dans l’onglet Chantier › Équipe."),
     el("div", { class: "btns" },
-      team.length ? el("button", { type: "button", class: "primary", onclick: async () => { for (const id of ids) { const p = poleById(id); if (!p) continue; p[fld(who.value)] = [...new Set([...(p[fld(who.value)] || []), val(who.value)])]; await savePole(p); } ov.remove(); toast("Affectation enregistrée"); done && done(); } }, "Affecter") : null,
-      team.length ? el("button", { type: "button", onclick: async () => { for (const id of ids) { const p = poleById(id); if (!p) continue; p[fld(who.value)] = (p[fld(who.value)] || []).filter((a) => a !== val(who.value)); await savePole(p); } ov.remove(); toast("Affectation retirée"); done && done(); } }, "Retirer cette personne") : null,
+      team.length ? el("button", { type: "button", class: "primary", onclick: async () => { for (const id of ids) { const p = poleById(id); if (!p) continue; p[fld(who.value)] = [...new Set([...(p[fld(who.value)] || []), val(who.value)])]; await savePole(p); } const who2 = who.value, nm = who2.startsWith("co:") ? accountNames([], [who2.slice(3)]) : [userName(who2)], lbl = who2.startsWith("co:") ? companyName(who2.slice(3)) : userName(who2);
+        ov.remove(); toast(`${ids.length} candélabre${ids.length > 1 ? "s" : ""} affecté${ids.length > 1 ? "s" : ""} à ${lbl}${who2.startsWith("co:") ? " — comptes concernés : " + (nm.join(", ") || "aucun compte rattaché pour l’instant") : ""}`, 7000); done && done(); } }, "Affecter") : null,
+      team.length ? el("button", { type: "button", onclick: async () => { for (const id of ids) { const p = poleById(id); if (!p) continue; p[fld(who.value)] = (p[fld(who.value)] || []).filter((a) => a !== val(who.value)); await savePole(p); } ov.remove(); toast(`${ids.length} candélabre${ids.length > 1 ? "s" : ""} : affectation retirée`, 4000); done && done(); } }, "Retirer cette personne") : null,
       el("button", { type: "button", onclick: () => ov.remove() }, "Annuler"))));
   document.body.append(ov);
 }
@@ -629,7 +632,7 @@ function viewInfos(c) {
     const ids = Object.keys(c.members || {});
     if (!ids.length) teamBox.append(el("p", { class: "hint" }, "Personne n’est encore affecté à ce chantier (seuls les super-administrateurs le voient)."));
     for (const id of ids) {
-      const n = poles.filter((p) => p.chantierId === c.id && (p.assign || []).includes(id)).length;
+      const n = poles.filter((p) => p.chantierId === c.id && assignedTo(p, id, (userById(id) || {}).company)).length;
       teamBox.append(el("div", { class: "member" }, el("div", {}, el("b", {}, userName(id)), el("div", { class: "hint" }, `${(userById(id) || {}).email || ""} · ${n} candélabre(s) affecté(s)`)),
         c.members[id] === "poseur" ? el("select", { title: "Candélabres visibles", onchange: async (e) => { c.restricted = c.restricted || {}; if (e.target.value === "own") c.restricted[id] = true; else delete c.restricted[id]; await saveChantier(c); toast("Accès modifié"); drawTeam(); } },
           el("option", { value: "all", selected: !isRestricted(c, id) }, "Voit tous les candélabres"), el("option", { value: "own", selected: isRestricted(c, id) }, "Voit seulement les siens")) : null,
@@ -641,7 +644,7 @@ function viewInfos(c) {
     teamBox.append(el("h3", { style: "margin:14px 0 4px;font-size:1rem" }, "🏢 Entreprises du chantier"));
     for (const k of c.companyIds || []) {
       const n = users.filter((u) => u.company === k).length;
-      teamBox.append(el("div", { class: "member" }, el("div", {}, el("b", {}, companyName(k)), el("div", { class: "hint" }, `${n} utilisateur(s) · accès au chantier pour tous ses membres`)),
+      teamBox.append(el("div", { class: "member" }, el("div", {}, el("b", {}, companyName(k)), el("div", { class: "hint" }, `${n} utilisateur(s) · accès au chantier pour tous ses membres`), el("div", { class: "hint" }, n ? "👤 " + accountNames([], [k]).join(", ") : "Aucun compte rattaché : choisis l’entreprise dans 👥 Utilisateurs.")),
         el("select", { onchange: async (e) => { c.restrictedCo = c.restrictedCo || {}; if (e.target.value === "own") c.restrictedCo[k] = true; else delete c.restrictedCo[k]; await saveChantier(c); toast("Accès modifié"); drawTeam(); } },
           el("option", { value: "all", selected: !(c.restrictedCo || {})[k] }, "Voit tous les candélabres"), el("option", { value: "own", selected: !!(c.restrictedCo || {})[k] }, "Voit seulement ceux de l’entreprise")),
         el("button", { type: "button", class: "small danger", onclick: async () => { if (!confirm(`Retirer « ${companyName(k)} » du chantier ?`)) return; c.companyIds = c.companyIds.filter((i) => i !== k); if (c.restrictedCo) delete c.restrictedCo[k]; await saveChantier(c); drawTeam(); } }, "Retirer")));
@@ -650,7 +653,7 @@ function viewInfos(c) {
     if (freeCo.length) { const cs = el("select", {}, ...freeCo.map((k) => el("option", { value: k.id }, k.nom)));
       teamBox.append(el("div", { class: "btns" }, cs, el("button", { type: "button", class: "primary small", onclick: async () => { c.companyIds = [...new Set([...(c.companyIds || []), cs.value])]; await saveChantier(c); toast("Entreprise ajoutée au chantier"); drawTeam(); } }, "＋ Ajouter l’entreprise"))); }
     else if (!companies.length) teamBox.append(el("p", { class: "hint" }, "Aucune entreprise : crée-les dans 👥 Utilisateurs."));
-    const free = manageableUsers().filter((u) => !(c.members || {})[u.id] && u.role !== "super");
+    const free = manageableUsers().filter((u) => !(c.members || {})[u.id] && u.role !== "super" && !(u.company && (c.companyIds || []).includes(u.company)));
     const sel = el("select", {}, el("option", { value: "" }, free.length ? "— choisir une personne —" : "(aucune autre personne : crée des comptes via 👥 Utilisateurs)"), ...free.map((u) => el("option", { value: u.id }, `${u.nom || u.email} (${u.email})`)));
     const role = el("select", {}, el("option", { value: "poseur" }, "Installateur"), ...(Auth.isSuper ? [el("option", { value: "admin" }, "Administrateur du chantier")] : []));
     teamBox.append(el("div", { class: "grid", style: "margin-top:10px" }, el("label", {}, "Ajouter", sel), el("label", {}, "Rôle", role)),
@@ -741,9 +744,17 @@ function viewInfos(c) {
       el("div", { class: "btns" },
         el("button", { type: "button", onclick: async () => {
           const n = await withBusy(() => enqueueUnsentPhotos(c), "Préparation…");
-          toast(n ? `${n} photo(s) ajoutée(s) à la file d’envoi` : "Toutes les photos sont déjà sur Drive");
+          toast(n ? `${n} photo(s) ajoutée(s) à la file d’envoi` : "Aucune photo sans lien Drive (utilise « Comparer avec Drive » pour vérifier que les fichiers existent vraiment)");
           if (navigator.onLine) manualFlush();
-        } }, "☁️ Envoyer toutes les photos maintenant"),
+        } }, "☁️ Envoyer les photos non envoyées"),
+        el("button", { type: "button", class: "primary", onclick: async () => {
+          if (!navigator.onLine) return toast("Pas de connexion");
+          try {
+            const r = await withBusy((set) => compareWithDrive(c, set), "Comparaison avec Drive…");
+            const parts = [`${r.ok} déjà sur Drive`, `${r.requeued} à renvoyer`]; if (r.noLocal) parts.push(`${r.noLocal} absente(s) de cet appareil et de Drive (à renvoyer depuis l’appareil qui les a prises)`); if (r.foreign) parts.push(`${r.foreign} envoyée(s) par un autre compte (non vérifiables)`);
+            toast("Comparaison : " + parts.join(" · "), 9000); if (r.requeued) manualFlush();
+          } catch (e) { toast("⚠️ " + (e.message || "échec"), 6000); }
+        } }, "🔍 Comparer avec Drive et renvoyer les manquantes"),
         c.drive && c.drive.folderUrl ? el("a", { href: c.drive.folderUrl, target: "_blank", rel: "noopener" }, el("button", { type: "button" }, "📂 Ouvrir le dossier Drive")) : null),
       el("p", { class: "hint" }, `Dossier : ${CONFIG.driveRootFolder} / ${chantierFolderPreview(c)} / <candélabre>`))
       : el("p", { class: "hint" }, "Envoi sur Drive non activé (voir README, étape « Google Drive »).")));
@@ -901,12 +912,12 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
     const bad = hasCode && !!codeVal && !validFn(codeVal);   // numéro présent mais au mauvais format
     const goodManual = hasCode && !!codeVal && validFn(codeVal);
     const thumbs = el("div", { class: "photos" }, ...s.photoIds.map((id) => byId.get(id)).filter(Boolean).map((ph) =>
-      photoThumb(ph, `${p.code} · ${st.label} · ${frDate(ph.date)}${ph.auteur ? " · " + ph.auteur : ""}${ph.lat !== "" ? " · " + ph.lat + ", " + ph.lng : ""}`, async () => {
-        if (!confirm("Supprimer cette photo ?")) return;
+      photoThumb(ph, `${p.code} · ${st.label} · ${frDate(ph.date)}${ph.auteur ? " · " + ph.auteur : ""}${ph.lat !== "" ? " · " + ph.lat + ", " + ph.lng : ""}`, !canEditPhoto(ph) ? null : async () => {
+        if (!confirm("Supprimer cette photo de l’application ? (la copie sur Drive est conservée)")) return;
         await deletePhoto(ph); reconcilePole(p);
         if (!s.photoIds.length && !(hasCode && validFn(codeVal || ""))) s.checked = false; // plus de photo : l'étape n'est plus réalisée
         await savePole(p); refreshView();
-      })));
+      }, canEditPhoto(ph) ? ph : null)));
     const K = isGw ? { key: "gwId", srcKey: "gwSrc", label: "N° GW (EUI) lu sur le QR code", ph: "EUI… (rempli automatiquement après la photo du QR)", read: handleGw, dupMsg: "GW déjà attribuée à" }
       : { key: "agl", srcKey: "aglSrc", label: "N° AGL lu sur le QR code", ph: "AGL… (rempli automatiquement après la photo du QR)", read: handleQr, dupMsg: "N° déjà attribué à" };
     const srcEl = el("div", { class: "agl-src" });

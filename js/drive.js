@@ -105,22 +105,22 @@ const chantierFolderName = (c) => { // figé à la première mise en file d'atte
   if (!c.drive.folderName) c.drive.folderName = fileSafe([c.commune, c.nom].filter(Boolean).join(" - ")) || "Chantier " + c.id;
   return c.drive.folderName;
 };
-async function enqueuePhoto(c, p, photo, force = false) {
+async function enqueuePhoto(c, p, photo, force = false, replaceId = "") {
   if (!force && !driveWanted()) return;
   const si = c.etapes.findIndex((s) => s.id === photo.stepId);
   const st = c.etapes[si];
   const n = stepState(p, photo.stepId).photoIds.indexOf(photo.id) + 1;
   const name = fileSafe(photo.stepId === "gw" ? `${p.code} - GW Gateway - ${n}` : `${p.code} - ${String(si + 1).padStart(2, "0")} ${st ? st.label : "photo"} - ${n}`) + ".jpg";
-  await DB.put("outbox", { id: c.id + "|" + photo.id, chantierId: c.id, key: photo.id, kind: "photo", photoId: photo.id, name, mime: "image/jpeg",
+  await DB.put("outbox", { id: c.id + "|" + photo.id, chantierId: c.id, key: photo.id, kind: "photo", photoId: photo.id, name, mime: "image/jpeg", replaceId,
     path: [CONFIG.driveRootFolder, chantierFolderName(c), fileSafe(p.code) || "sans-code"], created: Date.now() });
   await saveChantier(c);
   refreshOutbox();
 }
-async function enqueueReservePhoto(c, r, photo, force = false) { // dossier « Réserves / R-001 »
+async function enqueueReservePhoto(c, r, photo, force = false, replaceId = "") { // dossier « Réserves / R-001 »
   if (!force && !driveWanted()) return;
   const n = metasOfReserve(r.id, photo.phase).findIndex((x) => x.id === photo.id) + 1;
   const name = fileSafe(`${r.code} (${resPlace(r)}) - ${photo.phase} - ${n}`) + ".jpg";
-  await DB.put("outbox", { id: c.id + "|" + photo.id, chantierId: c.id, key: photo.id, kind: "photo", photoId: photo.id, name, mime: "image/jpeg",
+  await DB.put("outbox", { id: c.id + "|" + photo.id, chantierId: c.id, key: photo.id, kind: "photo", photoId: photo.id, name, mime: "image/jpeg", replaceId,
     path: [CONFIG.driveRootFolder, chantierFolderName(c), "Réserves", fileSafe(r.code)], created: Date.now() });
   await saveChantier(c);
   refreshOutbox();
@@ -143,6 +143,44 @@ async function enqueueUnsentPhotos(c) { // photos prises avant l'activation de D
   }
   return n;
 }
+/* Remplacer une photo : même identifiant, nouveau contenu ; le fichier Drive est écrasé (pas de doublon) */
+async function replacePhoto(m, file) {
+  const comp = await compressPhoto(file); m.rev = (m.rev || 0) + 1;
+  await DB.put("photos", { id: m.id, buf: await comp.blob.arrayBuffer(), type: "image/jpeg", rev: m.rev });
+  m.replacedAt = nowIso(); m.replacedBy = getAuteur() || ""; await savePmeta(m);
+  const c = chantierById(m.chantierId); if (!c) return;
+  const old = m.driveId || "";
+  if (m.reserveId) { const r = reserveById(m.reserveId); if (r) await enqueueReservePhoto(c, r, m, !!old, old); }
+  else { const p = poleById(m.poleId); if (p) await enqueuePhoto(c, p, m, !!old, old); }
+  if (old && !(await DB.get("outbox", c.id + "|" + m.id))) toast("Photo remplacée (Drive non activé : pas d’envoi)");
+}
+/* Compare les photos de l'appareil avec ce qui existe réellement sur Drive et renvoie les manquantes (ou remplace les liens cassés) */
+async function compareWithDrive(c, onProgress) {
+  const token = await getDriveToken(true), ids = new Set(); let page = "";
+  do {
+    const j = await driveApi(`/drive/v3/files?q=${encodeURIComponent("trashed=false")}&fields=nextPageToken,files(id)&pageSize=1000${page ? "&pageToken=" + page : ""}`, token);
+    (j.files || []).forEach((f) => ids.add(f.id)); page = j.nextPageToken || "";
+    if (onProgress) onProgress(`${ids.size} fichier(s) trouvé(s) sur Drive…`);
+  } while (page);
+  resetFolderCache();
+  const res = { ok: 0, requeued: 0, noLocal: 0, foreign: 0, total: 0 };
+  const queued = new Set((await DB.all("outbox")).map((o) => o.id));
+  for (const m of pmetas.filter((x) => x.chantierId === c.id)) {
+    res.total++;
+    if (m.driveId && ids.has(m.driveId)) { res.ok++; continue; }
+    if (m.driveId && m.uid && m.uid !== Auth.uid) { res.foreign++; continue; } // envoyée par le Drive d'un collègue : non vérifiable d'ici
+    const rec = await DB.get("photos", m.id);
+    if (!rec || !rec.buf) { res.noLocal++; continue; }
+    if (m.driveId) { m.driveId = ""; await savePmeta(m); }
+    if (queued.has(c.id + "|" + m.id)) { res.requeued++; continue; }
+    if (m.reserveId) { const r = reserveById(m.reserveId); if (r) await enqueueReservePhoto(c, r, m, true); else continue; }
+    else { const p = poleById(m.poleId); if (p) await enqueuePhoto(c, p, m, true); else continue; }
+    res.requeued++;
+  }
+  for (const k of Object.keys((c.drive && c.drive.files) || {})) if (!ids.has(c.drive.files[k])) delete c.drive.files[k]; // exports (PDF/CSV) disparus : seront recréés
+  await saveChantier(c);
+  return res;
+}
 /* Envoie tout ce qui est en attente. Ne lève jamais d'erreur : en cas d'échec, les fichiers restent dans la file. */
 async function flushOutbox(token, onProgress) {
   if (flushing) return { sent: 0, left: -1, busy: true };
@@ -161,19 +199,21 @@ async function flushOutbox(token, onProgress) {
       let blob, meta = null;
       if (it.kind === "photo") {
         meta = pmetas.find((x) => x.id === it.photoId);
-        if (!meta || meta.driveId) { await DB.del("outbox", it.id); continue; } // photo supprimée ou déjà sur Drive
+        if (!meta || (meta.driveId && !it.replaceId)) { await DB.del("outbox", it.id); continue; } // photo supprimée ou déjà sur Drive
         const ph = await DB.get("photos", it.photoId);
         if (!ph || !ph.buf) { await DB.del("outbox", it.id); continue; }
         blob = new Blob([ph.buf], { type: ph.type || "image/jpeg" });
       } else blob = new Blob([it.data], { type: it.mime });
       let folder = await ensurePath(token, it.path), r;
-      try { r = await driveSend(token, folder.id, it.name, blob, it.mime, it.kind === "photo" ? null : known); }
+      let existing = it.kind === "photo" ? it.replaceId || null : known || null; // remplacement : on écrase le fichier Drive au lieu d'en créer un second
+      if (existing) { try { const f = await driveApi(`/drive/v3/files/${existing}?fields=id,trashed`, token); if (f.trashed) existing = null; } catch (e) { if (e.status === 404) existing = null; else throw e; } }
+      try { r = await driveSend(token, folder.id, it.name, blob, it.mime, existing); }
       catch (e) { // dossier supprimé depuis : on le recrée et on réessaie une fois
         if (e.status !== 404) throw e;
         resetFolderCache(); folder = await ensurePath(token, it.path);
         r = await driveSend(token, folder.id, it.name, blob, it.mime, null);
       }
-      if (meta) { meta.driveId = r.id; await savePmeta(meta); } // l'identifiant Drive est partagé avec les collègues
+      if (meta) { meta.driveId = r.id; if (it.replaceId) meta.syncRev = meta.rev || 0; await savePmeta(meta); } // l'identifiant Drive est partagé avec les collègues
       else {
         c.drive.files[it.key] = r.id;
         c.drive.folderUrl = "https://drive.google.com/drive/folders/" + (await ensurePath(token, [CONFIG.driveRootFolder, c.drive.folderName])).id;
@@ -240,14 +280,15 @@ function initOffline() {
 let silentBlockUntil = 0;
 async function getPhotoBlob(m, interactive = false) {
   const rec = await DB.get("photos", m.id);
-  if (rec && rec.buf) return new Blob([rec.buf], { type: rec.type || "image/jpeg" });
-  if (!m.driveId || !driveEnabled() || !navigator.onLine) return null;
-  if (!interactive && Date.now() < silentBlockUntil) return null;
+  if (rec && rec.buf && (rec.rev || 0) >= (m.rev || 0)) return new Blob([rec.buf], { type: rec.type || "image/jpeg" });
+  const stale = rec && rec.buf ? new Blob([rec.buf], { type: rec.type || "image/jpeg" }) : null; // copie locale plus ancienne que la version remplacée ailleurs
+  if (!m.driveId || !driveEnabled() || !navigator.onLine) return stale;
+  if (!interactive && Date.now() < silentBlockUntil) return stale;
   let token;
   try { token = await getDriveToken(interactive); } catch (e) { if (!interactive) silentBlockUntil = Date.now() + 30000; throw e; }
   const r = await fetch(`https://www.googleapis.com/drive/v3/files/${m.driveId}?alt=media`, { headers: { Authorization: "Bearer " + token } });
-  if (!r.ok) { if (r.status === 401) dropToken(); return null; }
+  if (!r.ok) { if (r.status === 401) dropToken(); return stale; }
   const buf = await r.arrayBuffer();
-  await DB.put("photos", { id: m.id, buf, type: "image/jpeg" }); // gardée sur cet appareil ensuite
+  await DB.put("photos", { id: m.id, buf, type: "image/jpeg", rev: m.rev || 0 }); // gardée sur cet appareil ensuite
   return new Blob([buf], { type: "image/jpeg" });
 }

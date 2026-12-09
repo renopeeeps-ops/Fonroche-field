@@ -38,7 +38,7 @@ function buildReservesCsv(c) {
   for (const r of reservesOf(c.id).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))) {
     const pole = r.kind === "candelabre" ? poleById(r.poleId) : null, pos = resPos(r);
     const last = Object.values(r.histo || {}).sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
-    rows.push([c.nom, r.code, r.kind === "candelabre" ? "Candélabre" : "Autre point", resPlace(r), pole ? pole.agl : "", r.gravite, RES_LABEL[r.statut], r.description, r.assigne,
+    rows.push([c.nom, r.code, r.kind === "candelabre" ? "Candélabre" : "Autre point", resPlace(r), pole ? pole.agl : "", r.gravite, RES_LABEL[r.statut], r.description, resAssignNames(r),
       frDate(r.created), r.createdBy, last ? `${last.action} (${frDate(last.date)}${last.auteur ? ", " + last.auteur : ""})` : "", pos ? pos.lat : "", pos ? pos.lng : "",
       metasOfReserve(r.id, "constat").length, metasOfReserve(r.id, "correction").length]);
   }
@@ -72,7 +72,7 @@ function buildJson(c, ids) {
     reserves: resSel(c, ids).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true })).map((r) => {
       const pos = resPos(r), pole = r.kind === "candelabre" ? poleById(r.poleId) : null;
       return { id: r.id, code: r.code, type: r.kind === "candelabre" ? "candelabre" : "autre_point", candelabre: pole ? pole.code : "", numero_agl: pole ? pole.agl : "", intitule: r.titre,
-        description: r.description, gravite: r.gravite, statut: r.statut, a_reprendre_par: r.assigne, cree_le: new Date(r.created).toISOString(), cree_par: r.createdBy,
+        description: r.description, gravite: r.gravite, statut: r.statut, a_reprendre_par: resAssignNames(r), a_reprendre_par_ids: { personnes: r.assign || [], entreprises: r.assignCo || [] }, cree_le: new Date(r.created).toISOString(), cree_par: r.createdBy,
         latitude: pos ? pos.lat : "", longitude: pos ? pos.lng : "",
         photos_constat: metasOfReserve(r.id, "constat").map(photo), photos_correction: metasOfReserve(r.id, "correction").map(photo),
         historique: Object.values(r.histo || {}).sort((a, b) => String(a.date).localeCompare(String(b.date))) };
@@ -201,7 +201,7 @@ async function buildDossierPdf(c, setMsg, ids) {
       doc.setFont("helvetica", "bold").text(`${RES_LABEL[r.statut]} · ${r.gravite}`, PW - M, y + 7, { align: "right" });
       y += 18; doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(...INK);
       const lines = doc.splitTextToSize(r.description || "(sans description)", CW).slice(0, 6); doc.text(lines, M, y); y += lines.length * 4.6 + 3;
-      if (r.assigne) { doc.setFontSize(9).setTextColor(...GREY).text(`À reprendre par : ${r.assigne}`, M, y); y += 6; }
+      if (resAssignNames(r)) { doc.setFontSize(9).setTextColor(...GREY).text(`À reprendre par : ${resAssignNames(r)}`, M, y); y += 6; }
       for (const [phase, title] of [["constat", "Constat"], ["correction", "Correction"]]) {
         const ms = metasOfReserve(r.id, phase).slice(0, 3);
         doc.setFont("helvetica", "bold").setFontSize(10).setTextColor(...INK).text(title, M, y + 4); y += 6;

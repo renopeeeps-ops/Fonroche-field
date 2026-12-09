@@ -183,11 +183,18 @@ function roleOf(c) { // "super" | "admin" | "poseur" (= installateur) | null
 const viaCompany = (c) => !!(c && Auth.company && (c.companyIds || []).includes(Auth.company));
 const canAdmin = (c) => { const r = roleOf(c); return r === "super" || r === "admin"; };
 /* Comptes que la personne connectée a le droit de voir / gérer : tous pour un super-admin, sinon ceux qu'elle a créés ou qui sont sur ses chantiers */
-function manageableUsers() {
-  if (Auth.isSuper) return users;
-  const adm = chantiers.filter((c) => c.members && c.members[Auth.uid] === "admin");
-  return users.filter((u) => u.role !== "super" && (u.createdBy === Auth.uid || adm.some((c) => c.members[u.id] || (u.company && (c.companyIds || []).includes(u.company)))));
+function manageableUsers() { // admins de chantier et super-admins voient tous les comptes ; les installateurs aucun
+  return Auth.canCreate ? users : [];
 }
+/* Comptes concernés par une affectation (personnes + membres des entreprises) */
+const accountsOfCompany = (k) => users.filter((u) => u.company === k);
+function accountNames(personIds = [], coIds = []) {
+  const set = new Map();
+  for (const id of personIds) set.set(id, userName(id));
+  for (const k of coIds) for (const u of accountsOfCompany(k)) set.set(u.id, u.nom || u.email);
+  return [...set.values()];
+}
+const assignedTo = (o, id, co) => (o.assign || []).includes(id) || (!!co && (o.assignCo || []).includes(co));
 function claimChantier(c) { // le créateur (non super-admin) devient administrateur de son chantier
   if (typeof Sync !== "undefined" && Sync.enabled && Auth.on && !Auth.isSuper) { c.members = { [Auth.uid]: "admin" }; c.memberIds = [Auth.uid]; }
   return c;
@@ -200,6 +207,18 @@ const polesOf = (cid) => {
   const c = chantierById(cid); // par défaut tout membre voit tout le chantier ; un installateur « restreint » ne voit que les candélabres qui lui sont affectés
   return roleOf(c) === "poseur" && isRestricted(c, Auth.uid) ? all.filter(assignedToMe) : all;
 };
+/* Photos : un administrateur gère tout ; un installateur ne supprime / remplace que ses propres photos (la copie Drive n'est jamais supprimée) */
+const isMine = (m) => m.uid ? m.uid === Auth.uid : (!!m.auteur && m.auteur === getAuteur());
+function canEditPhoto(m) {
+  const c = chantierById(m.chantierId); if (!c) return true;
+  if (canAdmin(c)) return true;
+  if (m.phase === "constat") return false;
+  if (m.phase === "correction") {
+    const r = reserves.find((x) => x.id === m.reserveId); if (!r) return false;
+    if (r.statut !== "ouverte" || (m.round || 1) !== (r.cycle || 1)) return false;
+  }
+  return isMine(m);
+}
 async function setMember(c, uid, role) { // role : "admin" | "poseur" | "" (retirer)
   c.members = c.members || {};
   if (role) c.members[uid] = role;
@@ -232,7 +251,7 @@ async function saveChantier(c) { c.updated = Date.now(); await DB.put("chantiers
 async function savePole(p) { p.updated = Date.now(); await DB.put("poles", p); hooks.push("poles", p); }
 async function saveReserve(r) { r.updated = Date.now(); await DB.put("reserves", r); hooks.push("reserves", r); }
 async function savePhoto(meta, buf, type = "image/jpeg") { // octets + description
-  meta.updated = Date.now();
+  meta.updated = Date.now(); if (!meta.uid && Auth.uid) meta.uid = Auth.uid;
   await DB.put("photos", { id: meta.id, buf, type }); await DB.put("pmeta", meta);
   pmetas.push(meta); hooks.push("pmeta", meta);
 }
