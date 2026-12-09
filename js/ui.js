@@ -252,6 +252,8 @@ function viewMap(c) {
     el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => exportCsv(c, new Set(picked)) }, "📊 CSV"),
     el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => exportPdf(c, new Set(picked)) }, "🧾 PDF"),
     el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => exportJson(c, new Set(picked)) }, "{ } JSON"),
+    el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => exportPlan(c, new Set(picked)) }, "🗺 Plan PDF"),
+    canAdmin(c) ? el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => identDialog(c, [...picked], () => { updSel(); draw(); }) }, "🏷️ Type") : null,
     Auth.on && canAdmin(c) ? el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => assignDialog(c, [...picked], () => { updSel(); draw(); }) }, "👷 Affecter") : null,
     el("button", { type: "button", class: "small", onclick: () => setSelMode(false) }, "✕ Terminer"));
   const togglePick = (id) => { if (picked.has(id)) picked.delete(id); else picked.add(id); updSel(); draw(); };
@@ -503,6 +505,64 @@ function viewMap(c) {
   draw(); mapRefresh = () => { if (moving) return; draw(); if (selId) renderPanel(true); };
   fit(); setTimeout(fit, 120);
   if (selId) select(selId);
+}
+
+/* ---- Identification des mâts (gamme / taille / variante / option) ---- */
+function identFields(c, st, onChange, editable = true) {
+  const box = el("div", { class: "grid" });
+  const draw = () => {
+    box.replaceChildren(); const o = mastOpts(c);
+    const sel = (label, value, list, set, other) => {
+      const s = el("select", { disabled: !editable }, el("option", { value: "" }, "—"), ...list.map(([v, t]) => el("option", { value: v, selected: v === value }, t || v)), ...(other && editable ? [el("option", { value: "__new" }, "＋ Autre valeur…")] : []));
+      s.value = value || "";
+      s.addEventListener("change", async () => {
+        let v = s.value;
+        if (v === "__new") {
+          const n = (prompt(`Nouvelle valeur pour « ${label} » :`) || "").trim(); if (!n) { s.value = value || ""; return; }
+          c.idOpts = c.idOpts || {}; const k = other; c.idOpts[k] = [...new Set([...(c.idOpts[k] || []), n])]; await saveChantier(c); v = n;
+        }
+        set(v); draw(); onChange && onChange(st);
+      });
+      return el("label", {}, label, s);
+    };
+    box.append(sel("Gamme", st.gamme, MAST.gammes.map((g) => [g]), (v) => { const was = isNow(st.gamme); st.gamme = v; if (was !== isNow(v)) { st.taille = ""; st.variante = ""; st.option = ""; } }));
+    if (!st.gamme) return;
+    if (isNow(st.gamme)) { box.append(sel("Modèle Now", st.taille, o.now.map((v) => [v]), (v) => { st.taille = v; }, "now")); return; }
+    box.append(sel("Taille", st.taille, o.tailles.map((v) => [v]), (v) => { st.taille = v; }, "tailles"));
+    box.append(sel("Variante", st.variante, [["1", ".1  (→ SC)"], ["2", ".2  (→ FD ou VD)"]], (v) => { st.variante = v; if (v === "1") st.option = ""; }));
+    if (String(st.variante) === "2") box.append(sel("Option", st.option, MAST.options2.map((v) => [v]), (v) => { st.option = v; }));
+  };
+  draw(); return box;
+}
+function identCard(c, p, host) {
+  const editable = canAdmin(c);
+  const prev = el("div", { class: "hint" }), numIn = el("input", { type: "number", min: 1, value: p.num || "", inputmode: "numeric", disabled: !editable });
+  const upd = () => { const id = mastId(p); prev.replaceChildren("ID du mât : ", el("b", {}, id || "incomplet (complète les champs ci-dessus)")); };
+  const save = async () => {
+    const id = applyMast(p); await savePole(p); upd();
+    if (id && !host) $("#title").textContent = p.code;
+  };
+  numIn.addEventListener("change", async () => {
+    const n = parseInt(numIn.value); if (!n || n < 1) { numIn.value = p.num || ""; return; }
+    if (poles.some((x) => x.chantierId === c.id && x.id !== p.id && +x.num === n) && !confirm(`Le numéro ${n} est déjà utilisé sur ce chantier. Garder quand même ?`)) { numIn.value = p.num || ""; return; }
+    p.num = n; await save();
+  });
+  upd();
+  return el("div", { class: "card" }, el("h2", {}, "🏷️ Identification du mât"), identFields(c, p, save, editable),
+    el("div", { class: "grid", style: "margin-top:8px" }, el("label", {}, "N° dans le chantier", numIn)), prev,
+    editable ? null : el("p", { class: "hint" }, "Modifiable par un administrateur du chantier."));
+}
+function identDialog(c, ids, done) { // définir le type de plusieurs mâts d'un coup
+  const st = { gamme: "", taille: "", variante: "", option: "" };
+  const ov = el("div", { class: "modal-ov" }, el("div", { class: "modal" }, el("h2", {}, `🏷️ Définir le type de ${ids.length} mât(s)`),
+    identFields(c, st, () => {}),
+    el("p", { class: "hint" }, "L’ID de chaque mât est recalculé avec son propre numéro dans le chantier."),
+    el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: async () => {
+      if (!mastComplete(st)) return toast("Complète tous les champs du type");
+      for (const id of ids) { const p = poleById(id); if (!p) continue; Object.assign(p, { gamme: st.gamme, taille: st.taille, variante: st.variante, option: st.option }); applyMast(p); await savePole(p); }
+      ov.remove(); toast("Type appliqué"); done && done();
+    } }, "Appliquer"), el("button", { type: "button", onclick: () => ov.remove() }, "Annuler"))));
+  document.body.append(ov);
 }
 
 /* ---- Liste ---- */
@@ -799,6 +859,8 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
         } }, "📍 Position actuelle"),
           hasPos(p) ? el("a", { href: `https://www.google.com/maps?q=${p.lat},${p.lng}`, target: "_blank", rel: "noopener" }, el("button", { type: "button" }, "🧭 Ouvrir dans Maps")) : null)))));
 
+  app.append(identCard(c, p, host));
+
   /* Caractéristiques : modèle + champs issus de l'import */
   const defs = fieldDefs(c);
   app.append(el("div", { class: "card" }, el("h2", {}, "Caractéristiques"), el("div", { class: "grid" },
@@ -1033,7 +1095,22 @@ async function viewMe() {
       : el("div", {}, el("p", { class: "hint" }, "Non connecté : les données restent sur ce téléphone et seront envoyées à la connexion."), el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: () => Sync.showLogin() }, "Se connecter")))));
   const info = el("p", { class: "hint" }, "Calcul de l’espace utilisé…");
   put("stock", el("div", { class: "card" }, el("h2", {}, "Stockage sur cet appareil"), info,
-    el("p", { class: "hint" }, "Les chantiers et photos sont enregistrés sur ce téléphone. Ne vide pas les données du site tant que des fichiers sont en attente d’envoi vers Drive. Installe l’appli sur l’écran d’accueil pour un stockage plus durable.")));
+    el("p", { class: "hint" }, "Les chantiers et photos sont enregistrés sur ce téléphone. Ne vide pas les données du site tant que des fichiers sont en attente d’envoi vers Drive. Installe l’appli sur l’écran d’accueil pour un stockage plus durable."),
+    el("div", { class: "btns" },
+      el("button", { type: "button", onclick: async () => { // vide les fichiers de l'appli mis en cache (pas les données) et recharge la dernière version
+        if (!confirm("Mettre à jour l’appli ? Le cache des fichiers est vidé puis l’appli se recharge. Tes chantiers, photos et réglages ne sont pas touchés.")) return;
+        try { for (const k of await caches.keys()) await caches.delete(k); const rs = await navigator.serviceWorker.getRegistrations(); for (const r of rs) await r.unregister(); } catch {}
+        location.reload();
+      } }, "🔄 Vider le cache et mettre à jour l’appli"),
+      el("button", { type: "button", onclick: async () => { // supprime l'exemplaire local des photos déjà envoyées sur Drive (re-téléchargeables)
+        const queued = new Set((await DB.all("outbox")).map((x) => x.photoId));
+        const cand = []; let bytes = 0;
+        for (const m of pmetas) if (m.driveId && !queued.has(m.id)) { const ph = await DB.get("photos", m.id); if (ph && ph.buf) { cand.push(m.id); bytes += ph.buf.byteLength || 0; } }
+        if (!cand.length) return toast("Aucune photo à libérer : seules les photos déjà envoyées sur Drive peuvent l’être");
+        if (!confirm(`Libérer environ ${(bytes / 1048576).toFixed(1)} Mo en supprimant la copie locale de ${cand.length} photo(s) déjà sur Drive ?\nElles resteront visibles en ligne (rechargées depuis Drive, connexion Google nécessaire). Rien n’est supprimé du Drive.`)) return;
+        for (const id of cand) await DB.del("photos", id);
+        toast(`✅ ${cand.length} photo(s) libérée(s) sur cet appareil`, 5000); viewMe();
+      } }, "🧹 Libérer l’espace (photos déjà sur Drive)"))));
   app.append(...["nom", "compte", "base", "drive", "stock"].map((k) => cards[k]).filter(Boolean));
   try {
     const e = await navigator.storage.estimate();

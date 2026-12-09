@@ -34,10 +34,15 @@ const GUESS = {
   lng: [/^(lon|lng|long|longitude|x|lon wgs84|longitude wgs84)$/, /longitude|^lon\b|^lng\b|^long\b/],
   modele: [/^(modele|model|type|produit|materiel)$/, /modele|model|type|produit|materiel|gamme|luminaire/],
   agl: [/^(agl|n agl|numero agl|qr|qr code)$/, /\bagl\b|qr/],
+  gamme: [/^(gamme|range|famille|produit)$/, /gamme|famille/],
+  taille: [/^(taille|size|hauteur|serie|modele now|taille modele)$/, /taille|hauteur/],
+  variante: [/^(variante|version|var|\.1 \.2)$/, /variante|version/],
+  option: [/^(option|fixation|finition|sc fd vd)$/, /option|fixation|finition/],
+  num: [/^(n projet|num projet|numero projet|n chantier|compteur|index)$/, /n chantier|n projet|num projet|compteur/],
 };
 function guessColumns(headers) {
   const used = new Set(), out = {}, nh = headers.map(norm);
-  for (const k of ["lat", "lng", "agl", "modele", "id"]) { // id en dernier : « Code AGL » doit aller à AGL, pas à l'identifiant
+  for (const k of ["lat", "lng", "agl", "gamme", "taille", "variante", "option", "num", "modele", "id"]) { // id en dernier : « Code AGL » doit aller à AGL, pas à l'identifiant
     let idx = -1;
     for (const re of GUESS[k]) { idx = nh.findIndex((h, i) => !used.has(i) && re.test(h)); if (idx >= 0) break; }
     out[k] = idx; if (idx >= 0) used.add(idx);
@@ -45,8 +50,24 @@ function guessColumns(headers) {
   return out;
 }
 
+/* Lecture d'une ligne : gamme / taille / variante / option / n° (colonnes séparées) */
+function parseMastRow(g, r, canon) {
+  const cell = (k) => (g[k] >= 0 ? String(r[g[k]] || "").trim() : "");
+  const n = norm(cell("gamme")), f = { gamme: n.startsWith("smart") ? "Smart" : n.startsWith("sky") ? "Sky" : n.startsWith("now") ? "Now" : "", taille: "", variante: "", option: "", num: "" };
+  let t = cell("taille"), v = cell("variante").replace(/^\./, ""), o = cell("option").toUpperCase();
+  if (f.gamme && isNow(f.gamme)) { const nt = norm(t); f.taille = canon.now.find((x) => norm(x) === nt) || t; }
+  else if (f.gamme) {
+    const m = t.match(/(\d+)\s*[.,]\s*([12])/); if (m) { t = m[1]; if (!v) v = m[2]; }
+    f.taille = t.replace(/[^\d]/g, "") || t; f.variante = /^[12]/.test(v) ? v[0] : "";
+    if (!o && /(FD|VD|SC)/i.test(cell("taille") + " " + cell("variante"))) o = (cell("taille") + " " + cell("variante")).match(/(FD|VD|SC)/i)[1].toUpperCase();
+    f.option = f.variante === "1" ? "" : (/^(FD|VD)$/.test(o) ? o : "");
+  }
+  const num = parseInt(cell("num")); f.num = num > 0 ? num : "";
+  return f;
+}
+
 function downloadCsvTemplate() {
-  const t = "﻿identifiant;latitude;longitude;modele;n° AGL;adresse;puissance\r\nPC-001;44,122780;0,658395;Fonroche Sirius 40W;;Route de Lectoure;40 W\r\nPC-002;44,122910;0,658812;Fonroche Sirius 40W;;Route de Lectoure;40 W\r\n";
+  const t = "﻿gamme;taille;variante;option;n° chantier;latitude;longitude;n° AGL;adresse;puissance\r\nSmart;4;2;FD;1;44,122780;0,658395;;Route de Lectoure;40 W\r\nSky;8;1;;2;44,122910;0,658812;;Route de Lectoure;40 W\r\nNow;Follow S;;;3;44,123010;0,659012;;Route de Lectoure;40 W\r\n";
   download(new Blob([t], { type: "text/csv;charset=utf-8" }), "Modèle import candélabres.csv");
 }
 
@@ -63,7 +84,7 @@ function openImport(c, file) {
     const extraChecks = new Map();
     const extraBox = el("div", { class: "grid" });
     const preview = el("div", { class: "imp-preview" }), summary = el("p", { class: "hint" });
-    const takenCols = () => new Set(["id", "lat", "lng", "modele", "agl"].map((k) => g[k]).filter((i) => i >= 0));
+    const takenCols = () => new Set(["id", "lat", "lng", "modele", "agl", "gamme", "taille", "variante", "option", "num"].map((k) => g[k]).filter((i) => i >= 0));
     function refresh() {
       const taken = takenCols(); extraBox.replaceChildren(); extraChecks.clear();
       headers.forEach((h, i) => {
@@ -71,10 +92,11 @@ function openImport(c, file) {
         const cb = el("input", { type: "checkbox", checked: true }); extraChecks.set(i, cb);
         extraBox.append(el("label", { class: "check" }, cb, h));
       });
-      const ok = g.id >= 0;
+      const ok = g.id >= 0 || g.gamme >= 0;
       let nPos = 0, nBad = 0, nNew = 0, nUpd = 0; const seen = new Set();
       for (const r of rows) {
-        const code = (r[g.id] || "").trim(); if (!code) { nBad++; continue; }
+        const ri = rowInfo(r), code = ri.code; if (!code && !ri.complete) { nBad++; continue; }
+        if (!code) { nNew++; continue; }
         const lat = g.lat >= 0 ? toNum(r[g.lat]) : null, lng = g.lng >= 0 ? toNum(r[g.lng]) : null;
         if (lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) nPos++;
         if (seen.has(code.toLowerCase())) { nBad++; continue; } seen.add(code.toLowerCase());
@@ -84,6 +106,12 @@ function openImport(c, file) {
       go_btn.disabled = !ok;
       preview.replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, ...headers.map((h) => el("th", {}, h)))), el("tbody", {}, ...rows.slice(0, 4).map((r) => el("tr", {}, ...headers.map((_, i) => el("td", {}, r[i] || "")))))));
     }
+    const canon = mastOpts(c);
+    const rowInfo = (r) => { // identifiant de la ligne : ID construit depuis les colonnes (si complet et numéroté) sinon colonne « identifiant »
+      const f = g.gamme >= 0 ? parseMastRow(g, r, canon) : { gamme: "" }, idc = g.id >= 0 ? (r[g.id] || "").trim() : "";
+      const complete = !!f.gamme && mastComplete(f);
+      return { f, complete, code: complete && f.num ? mastId(f) : idc };
+    };
     const mode = el("select", {}, el("option", { value: "update" }, "Mettre à jour les candélabres déjà présents (même identifiant)"), el("option", { value: "skip" }, "Ignorer ceux déjà présents"));
     const go_btn = el("button", { class: "primary", type: "button", onclick: async () => {
       const keep = [...extraChecks].filter(([, cb]) => cb.checked).map(([i]) => i);
@@ -98,11 +126,13 @@ function openImport(c, file) {
         let nNew = 0, nUpd = 0, nPos = 0, nBad = 0, n = 0; const seen = new Set();
         for (const r of rows) {
           set(`Import… ${++n}/${rows.length}`);
-          const code = (r[g.id] || "").trim();
-          if (!code || seen.has(code.toLowerCase())) { nBad++; continue; } seen.add(code.toLowerCase());
-          let p = polesOf(c.id).find((x) => x.code.toLowerCase() === code.toLowerCase()), isNew = !p;
+          const ri = rowInfo(r); let code = ri.code;
+          if (!code && !ri.complete) { nBad++; continue; }
+          if (code && seen.has(code.toLowerCase())) { nBad++; continue; } if (code) seen.add(code.toLowerCase());
+          let p = code ? polesOf(c.id).find((x) => x.code.toLowerCase() === code.toLowerCase()) : null, isNew = !p;
           if (p && mode.value === "skip") { continue; }
-          if (!p) p = newPole(c.id, code);
+          if (!p) { p = newPole(c.id, code || "(sans ID)"); if (ri.f.num && !poles.some((x) => x.chantierId === c.id && +x.num === +ri.f.num)) p.num = +ri.f.num; }
+          if (ri.f.gamme) { Object.assign(p, { gamme: ri.f.gamme, taille: ri.f.taille, variante: ri.f.variante, option: ri.f.option }); if (ri.f.num && isNew === false && !p.num) p.num = +ri.f.num; if (applyMast(p) && !code) seen.add(p.code.toLowerCase()); }
           let lat = g.lat >= 0 ? toNum(r[g.lat]) : null, lng = g.lng >= 0 ? toNum(r[g.lng]) : null;
           if (lat !== null && lng !== null && Math.abs(lat) > 90 && Math.abs(lng) <= 90) [lat, lng] = [lng, lat]; // colonnes inversées
           if (lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) { p.lat = +lat.toFixed(7); p.lng = +lng.toFixed(7); nPos++; }
@@ -122,7 +152,7 @@ function openImport(c, file) {
     const box = el("div", { id: "importer" }, el("div", { class: "login-box imp-box" },
       el("h2", {}, "Importer des candélabres"),
       el("p", { class: "hint" }, `${file.name} · séparateur « ${delim === "\t" ? "tabulation" : delim} » · ${rows.length} ligne(s). Vérifie les colonnes repérées :`),
-      el("div", { class: "grid" }, colSel("id", "Identifiant *", "ex. PC-001"), colSel("lat", "Latitude", "degrés décimaux (WGS84)"), colSel("lng", "Longitude"), colSel("modele", "Modèle du lampadaire solaire"), colSel("agl", "N° AGL (si déjà connu)")),
+      el("div", { class: "grid" }, colSel("id", "Identifiant (si pas de colonnes ci-dessous)", "ex. PC-001"), colSel("gamme", "Gamme", "Smart / Sky / Now"), colSel("taille", "Taille (4-8) ou modèle Now", "ex. 4, 8, Follow S"), colSel("variante", "Variante", "1 ou 2 (ou « 4.2 » dans la colonne taille)"), colSel("option", "Option (si variante 2)", "FD ou VD"), colSel("num", "N° dans le chantier", "vide = numéroté à la suite"), colSel("lat", "Latitude", "degrés décimaux (WGS84)"), colSel("lng", "Longitude"), colSel("modele", "Modèle du lampadaire solaire"), colSel("agl", "N° AGL (si déjà connu)")),
       el("h3", {}, "Autres colonnes → champs supplémentaires"), el("p", { class: "hint" }, "Décoche ce que tu ne veux pas garder. Ces champs s’afficheront sur chaque fiche, serviront à rechercher / filtrer et seront dans les exports."),
       extraBox, el("h3", {}, "Aperçu"), preview, el("label", { style: "margin-top:10px" }, "Si l’identifiant existe déjà", mode), summary,
       el("div", { class: "btns" }, go_btn, el("button", { type: "button", onclick: () => $("#importer").remove() }, "Annuler"))));

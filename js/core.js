@@ -251,8 +251,28 @@ function newChantier() {
   };
 }
 function newPole(chantierId, code) {
-  return { id: uid(), chantierId, code, agl: "", assign: [], assignCo: [], gw: false, gwId: "", gwSrc: "", modele: "", extra: {}, lat: "", lng: "", notes: "", steps: {}, created: Date.now(), updated: Date.now() };
+  return { id: uid(), chantierId, code, gamme: "", taille: "", variante: "", option: "", num: nextNum(chantierId), agl: "", assign: [], assignCo: [], gw: false, gwId: "", gwSrc: "", modele: "", extra: {}, lat: "", lng: "", notes: "", steps: {}, created: Date.now(), updated: Date.now() };
 }
+/* ---- Identification des mâts : GAMME-TAILLE.VARIANTE-OPTION-N  (ex. SMART-4.2-FD-12, SKY-8.1-SC-3)  ou  NOW-MODÈLE-N (ex. NOW-FOLLOW S-5)
+   Smart / Sky : taille 4-8 (liste extensible), variante .1 (→ SC) ou .2 (→ FD ou VD). Now : Brut / Follow S / Follow L / Follow Up / Crystal.
+   N = numéro propre au chantier (repart à 1 pour chaque nouveau chantier). */
+const MAST = { gammes: ["Smart", "Sky", "Now"], tailles: ["4", "5", "6", "7", "8"], variantes: ["1", "2"], options2: ["FD", "VD"], now: ["Brut", "Follow S", "Follow L", "Follow Up", "Crystal"] };
+const mastOpts = (c) => ({ tailles: [...MAST.tailles, ...(((c && c.idOpts) || {}).tailles || [])], now: [...MAST.now, ...(((c && c.idOpts) || {}).now || [])] });
+const isNow = (g) => String(g).toLowerCase() === "now";
+function mastComplete(f) {
+  if (!f || !f.gamme || !f.taille) return false;
+  if (isNow(f.gamme)) return true;
+  return !!f.variante && (String(f.variante) === "1" || !!f.option);
+}
+function mastId(f) { // identifiant complet, ou "" s'il manque une information
+  if (!mastComplete(f) || !f.num) return "";
+  const G = String(f.gamme).toUpperCase(), T = String(f.taille).toUpperCase();
+  if (isNow(f.gamme)) return `${G}-${T}-${f.num}`;
+  const opt = String(f.variante) === "1" ? "SC" : String(f.option).toUpperCase();
+  return `${G}-${T}.${f.variante}-${opt}-${f.num}`;
+}
+function applyMast(p) { const id = mastId(p); if (id) p.code = id; return id; }
+function nextNum(cid) { let m = 0; for (const p of poles) if (p.chantierId === cid && +p.num > m) m = +p.num; return m + 1; }
 function nextCode(cid, prefix = CONFIG.codePrefix) {
   let max = 0, width = 3;
   for (const p of polesOf(cid)) {

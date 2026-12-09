@@ -11,12 +11,12 @@ const resSel = (c, ids) => reservesOf(c.id).filter((r) => !ids || (r.poleId && i
 const selTag = (ids) => (ids ? ` - sélection ${ids.size} points` : "");
 function buildCsv(c, ids) {
   const esc = (v) => { v = v == null ? "" : String(v); return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  const head = ["Chantier", "Commune", "Client", "Installateur", "Candélabre", "N° AGL", "Source AGL", "Gateway prévue", "N° GW (EUI)", "Source GW", "Affecté à", ...fieldDefs(c).map((f) => f.label), "Latitude", "Longitude", "Avancement (%)", "Statut",
+  const head = ["Chantier", "Commune", "Client", "Installateur", "Candélabre", "Gamme", "Taille / modèle", "Variante", "Option", "N° chantier", "N° AGL", "Source AGL", "Gateway prévue", "N° GW (EUI)", "Source GW", "Affecté à", ...fieldDefs(c).map((f) => f.label), "Latitude", "Longitude", "Avancement (%)", "Statut",
     ...allSteps(c).flatMap((st) => [`${st.label} - date`, `${st.label} - photos`]), "Réserves ouvertes", "Réserves (total)", "Notes"];
   const rows = [head];
   for (const p of polesSel(c, ids).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))) {
     const pr = progress(c, p);
-    rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.agl, p.agl ? p.aglSrc || "" : "", p.gw ? "Oui" : "Non", p.gwId || "", p.gwId ? p.gwSrc || "" : "", (p.assign || []).map(userName).concat((p.assignCo || []).map((k) => companyName(k))).join(" + "), ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
+    rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.gamme || "", p.taille || "", p.variante ? "." + p.variante : "", String(p.variante) === "1" ? "SC" : p.option || "", p.num || "", p.agl, p.agl ? p.aglSrc || "" : "", p.gw ? "Oui" : "Non", p.gwId || "", p.gwId ? p.gwSrc || "" : "", (p.assign || []).map(userName).concat((p.assignCo || []).map((k) => companyName(k))).join(" + "), ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
       ...allSteps(c).flatMap((st) => { if (st.kind === "gw" && !p.gw) return ["", ""]; const s = p.steps[st.id]; return [s && s.date ? frDate(s.date) : "", s ? s.photoIds.length : 0]; }),
       reservesOfPole(p.id).filter(isOpenRes).length, reservesOfPole(p.id).length, p.notes]);
   }
@@ -244,9 +244,9 @@ async function exportPdf(c, ids) {
 /* ---------- Structure du chantier (JSON, sans les photos) ---------- */
 function exportStructure(c) {
   const data = { app: "suivi-chantier", version: 1,
-    chantier: { nom: c.nom, client: c.client, commune: c.commune, poseur: c.poseur, debut: c.debut, fin: c.fin, prevu: c.prevu, champs: c.champs || [],
+    chantier: { nom: c.nom, client: c.client, commune: c.commune, poseur: c.poseur, debut: c.debut, fin: c.fin, prevu: c.prevu, champs: c.champs || [], idOpts: c.idOpts || {},
       etapes: c.etapes.map(({ label, hint, photoRequired, kind }) => ({ label, hint, photoRequired, kind })) },
-    candelabres: polesOf(c.id).map((p) => ({ code: p.code, agl: p.agl, gw: !!p.gw, gwId: p.gwId || "", modele: p.modele || "", extra: p.extra || {}, lat: p.lat, lng: p.lng, notes: p.notes })) };
+    candelabres: polesOf(c.id).map((p) => ({ code: p.code, gamme: p.gamme || "", taille: p.taille || "", variante: p.variante || "", option: p.option || "", num: p.num || "", agl: p.agl, gw: !!p.gw, gwId: p.gwId || "", modele: p.modele || "", extra: p.extra || {}, lat: p.lat, lng: p.lng, notes: p.notes })) };
   download(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }), `Structure - ${baseName(c)}.json`);
 }
 async function importStructure(file) {
@@ -256,6 +256,6 @@ async function importStructure(file) {
   c.etapes = (data.chantier.etapes || CONFIG.etapes).map((e) => ({ id: uid(), label: e.label, hint: e.hint || "", photoRequired: e.photoRequired !== false, ...(e.kind ? { kind: e.kind } : {}) }));
   c.members = {}; c.memberIds = []; claimChantier(c);
   await saveChantier(c); chantiers.push(c);
-  for (const x of data.candelabres || []) { const p = Object.assign(newPole(c.id, x.code), { agl: x.agl || "", gw: !!x.gw, gwId: x.gwId || "", modele: x.modele || "", extra: x.extra || {}, lat: x.lat ?? "", lng: x.lng ?? "", notes: x.notes || "" }); await savePole(p); poles.push(p); }
+  for (const x of data.candelabres || []) { const p = Object.assign(newPole(c.id, x.code), { gamme: x.gamme || "", taille: x.taille || "", variante: x.variante || "", option: x.option || "", num: x.num || nextNum(c.id), agl: x.agl || "", gw: !!x.gw, gwId: x.gwId || "", modele: x.modele || "", extra: x.extra || {}, lat: x.lat ?? "", lng: x.lng ?? "", notes: x.notes || "" }); await savePole(p); poles.push(p); }
   return c;
 }

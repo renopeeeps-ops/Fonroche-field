@@ -156,3 +156,7 @@ service cloud.firestore {
 - **Affecter des candélabres** : fiche du candélabre › « 👷 Affecté à », ou sur la carte : icône lasso › entourer les points › « 👷 Affecter ». Filtre « Affecté à » dans 🔎 Filtres.
 - Les chantiers existants n'ont pas d'équipe : seuls les super-administrateurs les voient tant que tu n'y as pas ajouté de monde.
 - Sans base partagée (mode local), il n'y a pas de comptes : tout est accessible, comme avant.
+
+## Identification des mâts et plan d'implantation (v1.37)
+- ID : `SMART|SKY-<taille>.<1|2>-<SC|FD|VD>-<N°>` ou `NOW-<BRUT|FOLLOW S|FOLLOW L|FOLLOW UP|CRYSTAL>-<N°>` ; le N° est propre à chaque chantier. Fiche du candélabre › « Identification du mât » ; en masse : lasso › « Type ». Import CSV : colonnes gamme / taille / variante / option / n° chantier (modèle de CSV mis à jour).
+- Plan PDF : lasso › « Plan PDF » → A3 paysage, planches à l'échelle (1/250, 1/500, 1/1000), quadrillage Lambert-93 en mètres, barre d'échelle, planche d'ensemble, tableau des coordonnées. Imprimer à 100 %.
