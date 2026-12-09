@@ -322,13 +322,13 @@ function viewMap(c) {
   /* Bouton flottant « + » : ajouter un point ou une réserve (en touchant la carte, ou à ma position GPS) */
   const SV = (d) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const IC = { plus: '<path d="M12 5v14M5 12h14"/>', touch: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11m0-1.5a1.5 1.5 0 0 1 3 0V12m0-1a1.5 1.5 0 0 1 3 0v4.5a6 6 0 0 1-6 6h-1.2a6 6 0 0 1-4.6-2.1L4 14.5a1.6 1.6 0 0 1 2.4-2L9 15"/>', gps: '<circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>' };
-  const gpsPole = async () => {
+  const gpsPole = () => mastCreateDialog(c, "📍 Nouveau point à ma position", async (st) => {
     try {
       const pos = await withBusy(() => getPosFine(), "Recherche de la position…");
-      const p = newPoleG(c.id); p.lat = pos.lat; p.lng = pos.lng;
+      const p = newPoleM(c.id, st); p.lat = pos.lat; p.lng = pos.lng;
       await savePole(p); poles.push(p); toast(`Candélabre ${p.code} créé à ta position (±${pos.acc} m)`); select(p.id);
     } catch (e) { toast("⚠️ " + e.message, 5000); }
-  };
+  });
   const gpsRes = () => { selId = null; mapSel[c.id] = null; draw(); openSub({ t: "rnew", poleId: "-" }); };
   const fabMenu = el("div", { class: "fabmenu", hidden: true });
   const fab = el("button", { type: "button", class: "fab", title: "Ajouter", "aria-label": "Ajouter un point ou une réserve" }); fab.innerHTML = SV(IC.plus) + "<span>Ajouter</span>";
@@ -484,22 +484,20 @@ function viewMap(c) {
 
   /* Ajouter un point en touchant la carte */
   const placeDraft = (ll) => {
-    const gamSel = el("select", {}, ...MAST.gammes.map((g) => el("option", { value: g }, g))); gamSel.value = lastGamme[c.id] || MAST.gammes[0];
-    const defCode = () => gamSel.value.toUpperCase() + "-" + nextNum(c.id);
-    const codeIn = el("input", { value: defCode(), "aria-label": "Code du candélabre" }); gamSel.onchange = () => { codeIn.value = defCode(); };
-    const coords = el("div", { class: "hint" });
+    const st = { gamme: "", taille: "", variante: "", option: "" }, coords = el("div", { class: "hint" }), idv = el("div", { class: "hint" });
+    const showId = () => idv.replaceChildren("ID : ", el("b", {}, mastId({ ...st, num: nextNum(c.id) }) || "incomplet"));
+    const ident = identFields(c, st, showId);
     const upd = () => { const q = draft.getLatLng(); coords.textContent = `${q.lat.toFixed(6)}, ${q.lng.toFixed(6)} — déplace le point pour affiner`; };
     const create = async () => {
-      const q = draft.getLatLng(), code = codeIn.value.trim() || defCode();
-      if (polesOf(c.id).some((x) => x.code === code)) return toast(`⚠️ Le code ${code} existe déjà`);
-      const p = newPoleG(c.id, gamSel.value); p.code = code; p.lat = +q.lat.toFixed(7); p.lng = +q.lng.toFixed(7); await savePole(p); poles.push(p);
-      setAdding(false); toast(`Candélabre ${code} ajouté`); select(p.id);
+      if (!mastComplete(st)) return toast("Renseigne tous les champs de l’ID (gamme, taille, variante, option)");
+      const q = draft.getLatLng(), p = newPoleM(c.id, st); p.lat = +q.lat.toFixed(7); p.lng = +q.lng.toFixed(7); await savePole(p); poles.push(p);
+      setAdding(false); toast(`Candélabre ${p.code} ajouté`); select(p.id);
     };
     const toRes = () => { const q = draft.getLatLng(); setAdding(false); selId = null; mapSel[c.id] = null; draw(); openSub({ t: "rnew", poleId: "-", lat: q.lat.toFixed(7), lng: q.lng.toFixed(7) }); };
     const res = addKind === "res";
     const pop = res ? el("div", { class: "pop" }, el("b", {}, "Nouvelle réserve"), coords,
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: toRes }, "⚠️ Créer la réserve ici"), el("button", { type: "button", class: "small", onclick: () => setAdding(false) }, "Annuler")))
-    : el("div", { class: "pop" }, el("b", {}, "Nouveau point"), el("label", {}, "Gamme", gamSel), el("label", {}, "Code", codeIn), coords,
+    : el("div", { class: "pop" }, el("b", {}, "Nouveau point"), ident, idv, coords,
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: create }, "✅ Candélabre"),
         el("button", { type: "button", class: "small", onclick: () => { const q = draft.getLatLng(); setAdding(false); selId = null; mapSel[c.id] = null; draw(); openSub({ t: "rnew", poleId: "-", lat: q.lat.toFixed(7), lng: q.lng.toFixed(7) }); } }, "⚠️ Réserve")));
     L.DomEvent.disableClickPropagation(pop);
@@ -558,6 +556,18 @@ function identCard(c, p, host) {
     el("div", { class: "grid", style: "margin-top:8px" }, el("label", {}, "N° dans le chantier", numIn)), prev,
     editable ? null : el("p", { class: "hint" }, "Modifiable par un administrateur du chantier."));
 }
+function mastCreateDialog(c, title, onOk, withCount = false) { // demande tout le type du mât (obligatoire) avant de créer le ou les points
+  const st = { gamme: "", taille: "", variante: "", option: "" }, cnt = el("input", { type: "number", min: 1, max: 500, value: 10, inputmode: "numeric" });
+  const prev = el("div", { class: "hint" });
+  const upd = () => { prev.replaceChildren("ID du premier point : ", el("b", {}, mastId({ ...st, num: nextNum(c.id) }) || "incomplet")); };
+  const ov = el("div", { class: "modal-ov" }, el("div", { class: "modal" }, el("h2", {}, title), identFields(c, st, upd),
+    withCount ? el("label", {}, "Nombre à créer", cnt) : null, prev,
+    el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: async () => {
+      if (!mastComplete(st)) return toast("Renseigne tous les champs de l’ID (gamme, taille, variante, option)");
+      ov.remove(); await onOk(st, Math.min(500, Math.max(1, parseInt(cnt.value) || 1)));
+    } }, "Créer"), el("button", { type: "button", onclick: () => ov.remove() }, "Annuler"))));
+  document.body.append(ov); upd();
+}
 function identDialog(c, ids, done) { // définir le type de plusieurs mâts d'un coup
   const st = { gamme: "", taille: "", variante: "", option: "" };
   const ov = el("div", { class: "modal-ov" }, el("div", { class: "modal" }, el("h2", {}, `🏷️ Définir le type de ${ids.length} mât(s)`),
@@ -608,7 +618,7 @@ function viewList(c) {
   const sum = el("summary", {}, "🔎 Filtres");
   const det = el("details", { class: "filtdet" }, sum, filterPanel(c, draw)); det.open = filtCount(f) > 0;
   app.append(canAdmin(c) ? el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: async () => {
-    const p = newPoleG(c.id); await savePole(p); poles.push(p); go(`#/p/${p.id}`);
+    mastCreateDialog(c, "＋ Nouveau candélabre", async (st) => { const p = newPoleM(c.id, st); await savePole(p); poles.push(p); go(`#/p/${p.id}`); });
   } }, "＋ Ajouter un candélabre")) : null, det, count, holder);
   draw();
 }
@@ -672,15 +682,12 @@ function viewInfos(c) {
     el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: () => csvIn.click() }, "📥 Choisir un fichier CSV"), el("button", { type: "button", onclick: downloadCsvTemplate }, "Télécharger un modèle"), csvIn)));
 
   /* Création en série */
-  const pre = el("select", {}, ...MAST.gammes.map((g) => el("option", { value: g }, g))),  cnt = el("input", { type: "number", min: 1, max: 500, value: 10, inputmode: "numeric" });
   app.append(el("div", { class: "card" }, el("h2", {}, "Créer des candélabres en série"),
-    el("p", { class: "hint" }, "Ils seront créés sans position : tu les placeras sur le terrain (bouton « Position actuelle » de chaque fiche) ou les ajouteras directement depuis la carte."),
-    el("div", { class: "grid" }, el("label", {}, "Gamme", pre), el("label", {}, "Nombre à créer", cnt)),
-    el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: async () => {
-      const n = Math.min(500, Math.max(1, parseInt(cnt.value) || 0)), g = pre.value;
-      for (let i = 0; i < n; i++) { const p = newPoleG(c.id, g); await savePole(p); poles.push(p); }
+    el("p", { class: "hint" }, "Tous créés avec la même gamme / taille / variante / option ; le numéro s’incrémente automatiquement. Ils sont créés sans position : tu les placeras sur le terrain ou depuis la carte."),
+    el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: () => mastCreateDialog(c, "Créer des candélabres en série", async (st, n) => {
+      for (let i = 0; i < n; i++) { const p = newPoleM(c.id, st); await savePole(p); poles.push(p); }
       toast(`${n} candélabre(s) créé(s)`); go(`#/c/${c.id}/list`);
-    } }, "Créer"))));
+    }, true) }, "Créer…"))));
 
   /* Champs supplémentaires */
   const champsBox = el("div");
@@ -859,7 +866,7 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
   app.append(el("div", { class: "card" },
     el("div", { class: "row" }, el("div", { style: "flex:1" }, bar(pr.pct)), el("span", { class: `badge s${pr.status}` }, `${STATUS[pr.status]} · ${pr.D}/${pr.T}`)),
     el("div", { class: "grid", style: "margin-top:12px" },
-      el("label", {}, "Code du candélabre", el("input", { value: p.code, onchange: async (e) => {
+      el("label", {}, mastId(p) ? "Code = ID du mât" : "Code du candélabre", el("input", { value: p.code, disabled: !!mastId(p) || !canAdmin(c), onchange: async (e) => {
         const v = e.target.value.trim() || p.code; const dup = polesOf(c.id).find((x) => x.id !== p.id && x.code === v);
         if (dup) toast(`⚠️ Le code ${v} existe déjà`); p.code = v; e.target.value = v; await savePole(p); if (host) refreshView(); else $("#title").textContent = v;
       } })),

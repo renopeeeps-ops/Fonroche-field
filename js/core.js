@@ -292,10 +292,8 @@ function mastId(f) { // identifiant complet, ou "" s'il manque une information
 }
 function applyMast(p) { const id = mastId(p); if (id) p.code = id; return id; }
 function nextNum(cid) { let m = 0; for (const p of poles) if (p.chantierId === cid && +p.num > m) m = +p.num; return m + 1; }
-const lastGamme = {}; // dernière gamme utilisée par chantier : proposée à la création du point suivant
-function newPoleG(cid, gamme) { // nouveau point nommé d'après sa gamme (SMART-12, SKY-3, NOW-5…) ; l'ID complet est calculé quand le type est renseigné
-  const g = gamme || lastGamme[cid] || MAST.gammes[0]; lastGamme[cid] = g;
-  const p = newPole(cid, ""); p.gamme = g; p.code = g.toUpperCase() + "-" + p.num; return p;
+function newPoleM(cid, st) { // code du candélabre = ID du mât (GAMME-TAILLE.VARIANTE-OPTION-N) : toutes les informations sont obligatoires à la création
+  const p = newPole(cid, ""); Object.assign(p, { gamme: st.gamme, taille: st.taille, variante: st.variante, option: st.option }); applyMast(p); return p;
 }
 function nextCode(cid, prefix = CONFIG.codePrefix) {
   let max = 0, width = 3;
