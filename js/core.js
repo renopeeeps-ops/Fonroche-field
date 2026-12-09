@@ -246,6 +246,7 @@ const reconcileAll = () => poles.forEach(reconcilePole);
 async function loadAll() {
   chantiers = await DB.all("chantiers"); poles = await DB.all("poles"); pmetas = await DB.all("pmeta"); reserves = await DB.all("reserves");
   reconcileAll();
+  for (const p of poles) { const id = mastId(p); if (id && p.code !== id) { p.code = id; p.updated = Date.now(); await DB.put("poles", p); } } // code = ID du mât (anciens points « PC-005 »)
 }
 async function saveChantier(c) { c.updated = Date.now(); await DB.put("chantiers", c); hooks.push("chantiers", c); }
 async function savePole(p) { p.updated = Date.now(); await DB.put("poles", p); hooks.push("poles", p); }

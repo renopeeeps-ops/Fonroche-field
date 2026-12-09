@@ -863,6 +863,7 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
     p.lat = isNaN(a) ? "" : a; p.lng = isNaN(b) ? "" : b; await savePole(p); if (host) refreshView();
   };
   lat.addEventListener("change", savePos); lng.addEventListener("change", savePos);
+  if (mastId(p) && p.code !== mastId(p)) { p.code = mastId(p); savePole(p); }
   app.append(el("div", { class: "card" },
     el("div", { class: "row" }, el("div", { style: "flex:1" }, bar(pr.pct)), el("span", { class: `badge s${pr.status}` }, `${STATUS[pr.status]} · ${pr.D}/${pr.T}`)),
     el("div", { class: "grid", style: "margin-top:12px" },
