@@ -211,7 +211,7 @@ function drawCoordTable(doc, c, rows, noPos) {
     for (let n = 0; n < per && i < all.length; n++, i++) {
       const r = all[i], p = r.p; x = FX;
       if (n % 2) doc.setFillColor(244, 245, 247).rect(FX, y, FW, rh, "F");
-      const vals = [String(r.sheet), p.code || "", p.gamme || "", p.taille ? p.taille + (p.variante ? "." + p.variante : "") + (String(p.variante) === "1" ? " SC" : p.option ? " " + p.option : "") : "",
+      const vals = [String(r.sheet), p.code || "", p.gamme || "", p.taille ? p.taille + (p.variante ? "." + p.variante : "") + (isSky(p.gamme) ? " " + [p.option, p.sens].filter(Boolean).join(" ") : String(p.variante) === "1" ? " SC" : p.option ? " " + p.option : "") : "",
         r.x == null ? "–" : r.x.toFixed(1), r.y == null ? "–" : r.y.toFixed(1), hasPos(p) ? (+p.lat).toFixed(6) : "–", hasPos(p) ? (+p.lng).toFixed(6) : "–", p.gw ? "Oui" : "", p.agl || "",
         (p.assign || []).map(userName).concat((p.assignCo || []).map((k) => companyName(k))).join(" + ")];
       doc.setFont("helvetica", "normal").setFontSize(8).setTextColor(...INK_P);

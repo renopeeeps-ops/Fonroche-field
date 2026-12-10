@@ -88,6 +88,37 @@ function allStats(list) {
   }
   return t;
 }
+/* Assistant de création : 1 informations · 2 équipe (personnes / entreprises) · 3 récapitulatif */
+function chantierWizard() {
+  const d = { nom: "", codeAffaire: "", client: "", commune: "", poseur: "", debut: "", fin: "", prevu: 0 }, team = { co: new Set(), us: new Map() };
+  let step = 1; const body = el("div"), ov = el("div", { class: "modal-ov" }, el("div", { class: "modal wiz" }, body)); document.body.append(ov);
+  const inp = (label, k, type = "text", ph = "") => el("label", {}, label, el("input", { type, value: d[k] || "", placeholder: ph, oninput: (e) => { d[k] = type === "number" ? Math.max(0, parseInt(e.target.value) || 0) : e.target.value; } }));
+  const draw = () => {
+    const nav = (next) => el("div", { class: "btns" }, step > 1 ? el("button", { type: "button", onclick: () => { step--; draw(); } }, "← Retour") : el("button", { type: "button", onclick: () => ov.remove() }, "Annuler"), next);
+    const head = el("h2", {}, `Nouveau chantier — étape ${step}/3`);
+    if (step === 1) body.replaceChildren(head, el("div", { class: "grid" }, inp("Nom de l’opération *", "nom", "text", "ex. Opération 2026 – Pont-du-Casse"), inp("Code affaire du projet", "codeAffaire", "text", "ex. FR-ET1-260001047"),
+      inp("Client", "client"), inp("Commune", "commune"), inp("Installateur / entreprise titulaire", "poseur"), inp("Nombre de candélabres à installer", "prevu", "number"), inp("Début prévisionnel", "debut", "date"), inp("Fin prévisionnelle", "fin", "date")),
+      nav(el("button", { type: "button", class: "primary", onclick: () => { if (!d.nom.trim()) return toast("Le nom de l’opération est obligatoire"); step = 2; draw(); } }, "Suivant →")));
+    else if (step === 2) {
+      const rows = [el("h3", { style: "margin:8px 0 4px" }, "🏢 Entreprises (tous leurs comptes ont accès)"), ...companies.map((k) => el("label", { class: "check" }, el("input", { type: "checkbox", checked: team.co.has(k.id), onchange: (e) => { e.target.checked ? team.co.add(k.id) : team.co.delete(k.id); } }), `${k.nom} (${accountsOfCompany(k.id).length} compte(s))`)),
+        companies.length ? null : el("p", { class: "hint" }, "Aucune entreprise : crée-les dans 👥 Utilisateurs."),
+        el("h3", { style: "margin:12px 0 4px" }, "👤 Personnes"), ...users.filter((u) => u.role !== "super" && u.id !== Auth.uid).map((u) => {
+          const sel = el("select", {}, el("option", { value: "poseur" }, "Installateur"), ...(Auth.canCreate ? [el("option", { value: "admin" }, "Administrateur")] : []));
+          sel.value = team.us.get(u.id) || "poseur"; sel.onchange = () => { if (team.us.has(u.id)) team.us.set(u.id, sel.value); };
+          return el("div", { class: "row" }, el("label", { class: "check", style: "flex:1" }, el("input", { type: "checkbox", checked: team.us.has(u.id), onchange: (e) => { e.target.checked ? team.us.set(u.id, sel.value) : team.us.delete(u.id); } }), (u.nom || u.email) + (u.company ? " · " + companyName(u.company) : "")), sel);
+        })];
+      body.replaceChildren(head, el("div", { class: "wizlist" }, ...rows), nav(el("button", { type: "button", class: "primary", onclick: () => { step = 3; draw(); } }, "Suivant →")));
+    } else body.replaceChildren(head, el("div", { class: "card" }, el("b", {}, d.nom), el("div", { class: "hint" }, [d.codeAffaire && "Affaire " + d.codeAffaire, d.client, d.commune].filter(Boolean).join(" · ")),
+      el("div", { class: "hint" }, `${d.prevu || 0} candélabre(s) prévus${d.debut ? " · du " + d.debut : ""}${d.fin ? " au " + d.fin : ""}`),
+      el("div", {}, "🏢 " + ([...team.co].map(companyName).join(", ") || "aucune entreprise")), el("div", {}, "👤 " + ([...team.us.keys()].map(userName).join(", ") || "aucune personne"))),
+      nav(el("button", { type: "button", class: "primary", onclick: async () => {
+        const c = claimChantier(newChantier()); Object.assign(c, d, { nom: d.nom.trim() }); c.companyIds = [...team.co];
+        c.members = { ...(c.members || {}) }; for (const [id, r] of team.us) c.members[id] = r; c.memberIds = Object.keys(c.members);
+        await saveChantier(c); chantiers.push(c); ov.remove(); toast("Chantier créé"); go(`#/c/${c.id}/list`);
+      } }, "✅ Créer le chantier")));
+  };
+  draw();
+}
 function viewHome() {
   setHeader("Fonroche Field", "Mes chantiers", "");
   const app = $("#app");
@@ -128,7 +159,7 @@ function viewHome() {
   else app.append(el("div", { class: "section-title" }, "Sélection des chantiers / Tableau de bord"));
   app.append(el("div", { class: "btns" }, ...(Auth.canCreate ? [
     el("button", { class: "primary", type: "button", onclick: async () => {
-      const c = claimChantier(newChantier()); await saveChantier(c); chantiers.push(c); go(`#/c/${c.id}/infos`);
+      chantierWizard();
     } }, "＋ Nouveau chantier"),
     el("button", { type: "button", onclick: () => fileIn.click() }, "⬆️ Importer une structure (JSON)"), fileIn] : []),
     null));
@@ -165,13 +196,13 @@ function viewChantier(c, tab) {
 
 /* Affecter un lot de candélabres à une personne de l'équipe */
 function assignDialog(c, ids, done) {
-  const team = [...Object.keys(c.members || {}), ...(c.companyIds || []).map((k) => "co:" + k)];
+  const team = [...Object.keys(c.members || {}), ...companies.map((k) => "co:" + k.id)]; // toute entreprise est proposée : elle rejoint le chantier à l’affectation
   const who = el("select", {}, ...team.map((id) => id.startsWith("co:") ? el("option", { value: id }, "🏢 " + companyName(id.slice(3))) : el("option", { value: id }, userName(id) + (c.members[id] === "admin" ? " (admin)" : ""))));
   const fld = (v) => v.startsWith("co:") ? "assignCo" : "assign", val = (v) => v.startsWith("co:") ? v.slice(3) : v;
   const ov = el("div", { class: "modal-ov" }, el("div", { class: "modal" }, el("h2", {}, `👷 Affecter ${ids.length} candélabre(s)`),
-    team.length ? el("label", {}, "À", who) : el("p", { class: "hint" }, "Ajoute d’abord des personnes dans l’onglet Chantier › Équipe."),
+    team.length ? el("label", {}, "À", who) : el("p", { class: "hint" }, "Aucune personne ni entreprise : crée-les dans 👥 Utilisateurs."),
     el("div", { class: "btns" },
-      team.length ? el("button", { type: "button", class: "primary", onclick: async () => { for (const id of ids) { const p = poleById(id); if (!p) continue; p[fld(who.value)] = [...new Set([...(p[fld(who.value)] || []), val(who.value)])]; await savePole(p); } const who2 = who.value, nm = who2.startsWith("co:") ? accountNames([], [who2.slice(3)]) : [userName(who2)], lbl = who2.startsWith("co:") ? companyName(who2.slice(3)) : userName(who2);
+      team.length ? el("button", { type: "button", class: "primary", onclick: async () => { if (who.value.startsWith("co:") && !(c.companyIds || []).includes(val(who.value))) { c.companyIds = [...(c.companyIds || []), val(who.value)]; await saveChantier(c); } for (const id of ids) { const p = poleById(id); if (!p) continue; p[fld(who.value)] = [...new Set([...(p[fld(who.value)] || []), val(who.value)])]; await savePole(p); } const who2 = who.value, nm = who2.startsWith("co:") ? accountNames([], [who2.slice(3)]) : [userName(who2)], lbl = who2.startsWith("co:") ? companyName(who2.slice(3)) : userName(who2);
         ov.remove(); toast(`${ids.length} candélabre${ids.length > 1 ? "s" : ""} affecté${ids.length > 1 ? "s" : ""} à ${lbl}${who2.startsWith("co:") ? " — comptes concernés : " + (nm.join(", ") || "aucun compte rattaché pour l’instant") : ""}`, 7000); done && done(); } }, "Affecter") : null,
       team.length ? el("button", { type: "button", onclick: async () => { for (const id of ids) { const p = poleById(id); if (!p) continue; p[fld(who.value)] = (p[fld(who.value)] || []).filter((a) => a !== val(who.value)); await savePole(p); } ov.remove(); toast(`${ids.length} candélabre${ids.length > 1 ? "s" : ""} : affectation retirée`, 4000); done && done(); } }, "Retirer cette personne") : null,
       el("button", { type: "button", onclick: () => ov.remove() }, "Annuler"))));
@@ -204,7 +235,7 @@ function filterPanel(c, onChange) {
   const build = () => {
     const ps = polesOf(c.id), kids = [];
     kids.push(el("div", { class: "btns" }, el("button", { type: "button", class: "small", onclick: () => { Object.assign(f, { q: "", status: "all", fields: {}, steps: {}, agl: "", pos: "", res: "", gw: "", gwid: "", who: "" }); build(); onChange(); } }, "↺ Réinitialiser les filtres")));
-    kids.push(el("input", { type: "search", placeholder: "Rechercher (code, AGL, modèle, autres champs)…", value: f.q, oninput: (e) => { f.q = e.target.value; onChange(); } }));
+    kids.push(el("input", { type: "search", placeholder: "Rechercher (ID, AGL, modèle, autres champs)…", value: f.q, oninput: (e) => { f.q = e.target.value; onChange(); } }));
     kids.push(sel("État", [["all", "Tous"], ["0", "À faire"], ["1", "En cours"], ["2", "Terminés"]], () => f.status, (v) => { f.status = v; }));
     const stepOpts = [["", ""], ["done", "✅ validée"], ["todo", "❌ non validée"]];
     kids.push(el("div", { class: "filt-h" }, "Étapes"), el("div", { class: "filtgrid" }, ...allSteps(c).map((st) => sel(st.kind === "gw" ? st.label : st.label, stepOpts, () => f.steps[st.id] || "", (v) => { f.steps[st.id] = v; }))));
@@ -301,6 +332,7 @@ function viewMap(c) {
     lasso: '<ellipse cx="11" cy="9" rx="8" ry="5.5"/><path d="M6.8 13.2c-1.4 2-1 4.2 1.2 5.2 1.8.8 3.4.2 3.4-1.1 0-1-1-1.5-1.8-1"/>',
     full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
     exit: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+    tag: '<path d="M3 12V4h8l9 9-8 8-9-9Z"/><circle cx="7.5" cy="8.5" r="1.2"/>',
     hatch: '<circle cx="12" cy="12" r="9"/><clipPath id="hc"><circle cx="12" cy="12" r="9"/></clipPath><g clip-path="url(#hc)" stroke-width="1.6"><path d="M-2 14 14-2M-2 20 20-2M0 26 26 0M6 26 26 6M12 26 26 12"/></g>',
   };
   const svg = (k) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${ICO[k]}</svg>`;
@@ -310,6 +342,10 @@ function viewMap(c) {
     clustersOn = !clustersOn; try { localStorage.setItem("sc-clusters", clustersOn ? "1" : "0"); } catch {}
     cluState(); draw();
   });
+  let idLab = false; try { idLab = localStorage.getItem("sc-idlab") === "1"; } catch {}
+  const btnLab = cbtn("tag", "", () => { idLab = !idLab; try { localStorage.setItem("sc-idlab", idLab ? "1" : "0"); } catch {} labState(); draw(); });
+  const labState = () => { btnLab.classList.toggle("on", idLab); btnLab.title = idLab ? "ID produit affichés sur la carte (toucher pour masquer)" : "Afficher les ID produit (SMART-4.2-FD-1…) sur la carte"; };
+  labState();
   const cluState = () => { btnClu.classList.toggle("on", clustersOn); btnClu.title = clustersOn ? "Grappes activées (toucher pour dégrouper)" : "Grappes désactivées (toucher pour regrouper)"; };
   cluState();
   const btnSel = cbtn("lasso", "Sélection multiple : entoure des points au doigt/souris (pour exporter seulement ceux-là)", () => setSelMode(!selMode));
@@ -375,7 +411,7 @@ function viewMap(c) {
   const setBase = (k) => { curBase = k; for (const x of BASES) { if (x.k === k) x.layer.addTo(map); else if (map.hasLayer(x.layer)) map.removeLayer(x.layer); } try { localStorage.setItem("sc-map-base", k); } catch {} };
   const fillLay = () => { layMenu.replaceChildren(...BASES.map((x) => el("button", { type: "button", class: x.k === curBase ? "on" : "", onclick: () => { setBase(x.k); layMenu.hidden = true; } }, (x.k === curBase ? "● " : "○ ") + x.label))); };
   const MapCtl = L.Control.extend({ options: { position: "topright" }, onAdd() {
-    const box = el("div", { class: "leaflet-bar layerctl" }, btnLay, btnFilt, btnSel, btnClu, btnFull, layMenu, filtBox);
+    const box = el("div", { class: "leaflet-bar layerctl" }, btnLay, btnFilt, btnSel, btnClu, btnLab, btnFull, layMenu, filtBox);
     L.DomEvent.disableClickPropagation(box); L.DomEvent.disableScrollPropagation(box);
     map.on("click", () => { layMenu.hidden = true; filtBox.hidden = true; });
     return box;
@@ -418,7 +454,7 @@ function viewMap(c) {
     for (const p of wp) {
       const pr = progress(c, p), m = p.code.match(/(\d+)$/), short = m ? m[1].slice(-3) : p.code.slice(0, 3), nres = openReserves(reservesOfPole(p.id)).length, sel = p.id === selId;
       const mv0 = sel && moving, ll = mv0 && movePos ? [movePos.lat, movePos.lng] : [+p.lat, +p.lng];
-      const mk = L.marker(ll, { draggable: !!mv0, zIndexOffset: sel ? 1000 : 0, icon: L.divIcon({ className: "", html: `<div class="pin s${pr.status}${p.gw ? " hasgw" : ""}${picked.has(p.id) ? " chk" : ""}${nres ? " hasres" : ""}${sel ? " sel" : ""}">${short}${p.gw ? `<span class="gwbadge">${GW_SVG}</span>` : ""}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
+      const mk = L.marker(ll, { draggable: !!mv0, zIndexOffset: sel ? 1000 : 0, icon: L.divIcon({ className: "", html: `<div class="pin s${pr.status}${p.gw ? " hasgw" : ""}${picked.has(p.id) ? " chk" : ""}${nres ? " hasres" : ""}${sel ? " sel" : ""}">${short}${p.gw ? `<span class="gwbadge">${GW_SVG}</span>` : ""}${idLab ? `<span class="idlab">${p.code}</span>` : ""}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
       mk.addTo(sel || mv0 || !clustersOn ? layer : cluster).bindTooltip(`${p.gw ? `<span class="gwico">${gwSvg(14, false)}</span>` : ""}${p.code}${p.agl ? " · " + p.agl : ""}${p.gwId ? " · GW " + p.gwId : ""}${p.modele ? " · " + p.modele : ""} — ${pr.pct} %${nres ? " · ⚠️ " + nres + " réserve(s)" : ""}`).on("click", () => { if (selMode) return togglePick(p.id); if (!adding && !moving) select(p.id); });
       if (mv0) mk.on("dragend", () => { movePos = mk.getLatLng(); });
       pts.push([+p.lat, +p.lng]);
@@ -484,7 +520,7 @@ function viewMap(c) {
 
   /* Ajouter un point en touchant la carte */
   const placeDraft = (ll) => {
-    const st = { gamme: "", taille: "", variante: "", option: "" }, coords = el("div", { class: "hint" }), idv = el("div", { class: "hint" });
+    const st = { gamme: "", taille: "", variante: "", option: "", sens: "" }, coords = el("div", { class: "hint" }), idv = el("div", { class: "hint" });
     const showId = () => idv.replaceChildren("ID : ", el("b", {}, mastId({ ...st, num: nextNum(c.id) }) || "incomplet"));
     const ident = identFields(c, st, showId);
     const upd = () => { const q = draft.getLatLng(); coords.textContent = `${q.lat.toFixed(6)}, ${q.lng.toFixed(6)} — déplace le point pour affiner`; };
@@ -529,10 +565,15 @@ function identFields(c, st, onChange, editable = true) {
       });
       return el("label", {}, label, s);
     };
-    box.append(sel("Gamme", st.gamme, MAST.gammes.map((g) => [g]), (v) => { const was = isNow(st.gamme); st.gamme = v; if (was !== isNow(v)) { st.taille = ""; st.variante = ""; st.option = ""; } }));
+    box.append(sel("Gamme", st.gamme, MAST.gammes.map((g) => [g]), (v) => { const was = st.gamme; st.gamme = v; if (was !== v) { st.taille = ""; st.variante = isSky(v) ? "1" : ""; st.option = ""; st.sens = ""; } }));
     if (!st.gamme) return;
     if (isNow(st.gamme)) { box.append(sel("Modèle Now", st.taille, o.now.map((v) => [v]), (v) => { st.taille = v; }, "now")); return; }
     box.append(sel("Taille", st.taille, o.tailles.map((v) => [v]), (v) => { st.taille = v; }, "tailles"));
+    if (isSky(st.gamme)) {
+      box.append(sel("Produit (.1 SC)", st.option, MAST.sky.map((v) => [v, v.replace("-", " ")]), (v) => { st.option = v; if (!skyHelia(v)) st.sens = ""; }));
+      if (skyHelia(st.option)) box.append(sel("Sens", st.sens, [["UP", "UP"], ["DOWN", "DOWN"]], (v) => { st.sens = v; }));
+      return;
+    }
     box.append(sel("Variante", st.variante, [["1", ".1  (→ SC)"], ["2", ".2  (→ FD ou VD)"]], (v) => { st.variante = v; if (v === "1") st.option = ""; }));
     if (String(st.variante) === "2") box.append(sel("Option", st.option, MAST.options2.map((v) => [v]), (v) => { st.option = v; }));
   };
@@ -557,7 +598,7 @@ function identCard(c, p, host) {
     editable ? null : el("p", { class: "hint" }, "Modifiable par un administrateur du chantier."));
 }
 function mastCreateDialog(c, title, onOk, withCount = false) { // demande tout le type du mât (obligatoire) avant de créer le ou les points
-  const st = { gamme: "", taille: "", variante: "", option: "" }, cnt = el("input", { type: "number", min: 1, max: 500, value: 10, inputmode: "numeric" });
+  const st = { gamme: "", taille: "", variante: "", option: "", sens: "" }, cnt = el("input", { type: "number", min: 1, max: 500, value: 10, inputmode: "numeric" });
   const prev = el("div", { class: "hint" });
   const upd = () => { prev.replaceChildren("ID du premier point : ", el("b", {}, mastId({ ...st, num: nextNum(c.id) }) || "incomplet")); };
   const ov = el("div", { class: "modal-ov" }, el("div", { class: "modal" }, el("h2", {}, title), identFields(c, st, upd),
@@ -569,13 +610,13 @@ function mastCreateDialog(c, title, onOk, withCount = false) { // demande tout l
   document.body.append(ov); upd();
 }
 function identDialog(c, ids, done) { // définir le type de plusieurs mâts d'un coup
-  const st = { gamme: "", taille: "", variante: "", option: "" };
+  const st = { gamme: "", taille: "", variante: "", option: "", sens: "" };
   const ov = el("div", { class: "modal-ov" }, el("div", { class: "modal" }, el("h2", {}, `🏷️ Définir le type de ${ids.length} mât(s)`),
     identFields(c, st, () => {}),
     el("p", { class: "hint" }, "L’ID de chaque mât est recalculé avec son propre numéro dans le chantier."),
     el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: async () => {
       if (!mastComplete(st)) return toast("Complète tous les champs du type");
-      for (const id of ids) { const p = poleById(id); if (!p) continue; Object.assign(p, { gamme: st.gamme, taille: st.taille, variante: st.variante, option: st.option }); applyMast(p); await savePole(p); }
+      for (const id of ids) { const p = poleById(id); if (!p) continue; Object.assign(p, { gamme: st.gamme, taille: st.taille, variante: isSky(st.gamme) ? "1" : st.variante, option: st.option, sens: st.sens || "" }); applyMast(p); await savePole(p); }
       ov.remove(); toast("Type appliqué"); done && done();
     } }, "Appliquer"), el("button", { type: "button", onclick: () => ov.remove() }, "Annuler"))));
   document.body.append(ov);
@@ -599,6 +640,36 @@ function fieldFilter(c, redraw) { // « Filtrer par : [champ] [valeur] » d'apr�
   vs.onchange = () => { listValue = vs.value; redraw(); };
   return el("div", { class: "row", style: "margin:8px 0" }, fs, vs);
 }
+/* Dates réelles de chantier (début / fin) : saisies puis validées par l'installateur ; toute modification ultérieure exige un commentaire et reste dans l'historique */
+function datesCard(c) {
+  const box = el("div", { class: "card" }); c.dates = c.dates || {}; c.dateHisto = c.dateHisto || {};
+  const can = roleOf(c) && Auth.on !== false;
+  const log = (champ, ancien, nouveau, comment) => { c.dateHisto[uid()] = { champ, ancien, nouveau, comment, auteur: getAuteur() || "—", date: nowIso() }; };
+  const draw = () => {
+    box.replaceChildren(el("h2", {}, "📅 Dates du chantier"));
+    for (const [k, label, prev] of [["debut", "Début de chantier", c.debut], ["fin", "Fin de chantier", c.fin]]) {
+      const cur = c.dates[k] || {}, inp = el("input", { type: "date", value: cur.val || "", disabled: !!cur.ok || !can });
+      const row = el("div", { class: "grid" }, el("label", {}, label, inp));
+      if (!cur.ok && can) row.append(el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: async () => {
+        if (!inp.value) return toast("Choisis une date");
+        askAuteur(); c.dates[k] = { val: inp.value, ok: true, by: getAuteur() || "", at: nowIso() }; log(label, "", inp.value, "Date validée"); await saveChantier(c); toast(label + " validé(e)"); draw();
+      } }, "✅ Valider cette date")));
+      else if (cur.ok) row.append(el("div", {}, el("div", { class: "hint" }, `✅ validée le ${frDate(cur.at)}${cur.by ? " par " + cur.by : ""}`), can ? el("button", { type: "button", class: "small", onclick: () => {
+        const nd = el("input", { type: "date", value: cur.val }), cm = el("textarea", { placeholder: "Pourquoi cette date change-t-elle ? (obligatoire)" });
+        const m = el("div", { class: "modal-ov" }, el("div", { class: "modal" }, el("h2", {}, "Modifier : " + label), el("label", {}, "Nouvelle date", nd), el("label", {}, "Motif", cm),
+          el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: async () => {
+            if (!nd.value || nd.value === cur.val) return toast("Choisis une nouvelle date"); if (!cm.value.trim()) return toast("Le commentaire est obligatoire");
+            askAuteur(); log(label, cur.val, nd.value, cm.value.trim()); c.dates[k] = { val: nd.value, ok: true, by: getAuteur() || "", at: nowIso() }; await saveChantier(c); m.remove(); toast("Date modifiée (historique conservé)"); draw();
+          } }, "Enregistrer"), el("button", { type: "button", onclick: () => m.remove() }, "Annuler")))); document.body.append(m);
+      } }, "✏️ Modifier (avec commentaire)") : null));
+      if (prev) row.append(el("div", { class: "hint" }, "Prévisionnel : " + prev));
+      box.append(row);
+    }
+    const h = Object.values(c.dateHisto).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    if (h.length) box.append(el("details", {}, el("summary", {}, `Historique des dates (${h.length})`), ...h.map((x) => el("div", { class: "hl" }, el("b", {}, x.champ), x.ancien ? ` : ${x.ancien} → ${x.nouveau}` : ` : ${x.nouveau}`, el("span", { class: "hint" }, ` — ${frDate(x.date)} · ${x.auteur}`), el("div", {}, x.comment)))));
+  };
+  draw(); return box;
+}
 function viewList(c) {
   const app = $("#app"), holder = el("div"), f = filtOf(c), count = el("div", { class: "hint", style: "margin:6px 0" });
   const draw = () => {
@@ -617,6 +688,7 @@ function viewList(c) {
   };
   const sum = el("summary", {}, "🔎 Filtres");
   const det = el("details", { class: "filtdet" }, sum, filterPanel(c, draw)); det.open = filtCount(f) > 0;
+  app.append(datesCard(c));
   app.append(canAdmin(c) ? el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: async () => {
     mastCreateDialog(c, "＋ Nouveau candélabre", async (st) => { const p = newPoleM(c.id, st); await savePole(p); poles.push(p); go(`#/p/${p.id}`); });
   } }, "＋ Ajouter un candélabre")) : null, det, count, holder);
@@ -633,7 +705,7 @@ function viewInfos(c) {
     } }));
   app.append(el("div", { class: "card" }, el("h2", {}, "Informations du chantier"),
     el("div", { class: "grid" },
-      field("Nom de l’opération", "nom", "text", { placeholder: "ex. Opération 2026 – Pont-du-Casse" }), field("Client", "client"), field("Commune", "commune"),
+      field("Nom de l’opération", "nom", "text", { placeholder: "ex. Opération 2026 – Pont-du-Casse" }), field("Code affaire du projet", "codeAffaire", "text", { placeholder: "ex. FR-ET1-260001047" }), field("Client", "client"), field("Commune", "commune"),
       field("Installateur / entreprise titulaire", "poseur"), field("Début prévisionnel", "debut", "date"), field("Fin prévisionnelle", "fin", "date"),
       field("Nombre de candélabres à installer", "prevu", "number", { min: 0, inputmode: "numeric" }))));
 
@@ -652,7 +724,7 @@ function viewInfos(c) {
         el("select", { onchange: async (e) => { await setMember(c, id, e.target.value); toast("Rôle modifié"); drawTeam(); } },
           el("option", { value: "poseur", selected: c.members[id] === "poseur" }, "Installateur"), el("option", { value: "admin", selected: c.members[id] === "admin" }, "Administrateur du chantier")),
         el("button", { type: "button", class: "small danger", onclick: async () => { if (!confirm(`Retirer ${userName(id)} du chantier ?`)) return; await setMember(c, id, ""); drawTeam(); } }, "Retirer")));
-      if (!Auth.isSuper) { const row = teamBox.lastChild, sl = row.querySelector("select"); if (c.members[id] === "admin") { sl.disabled = true; row.querySelector("button").hidden = id === Auth.uid || true; } else sl.querySelector('option[value="admin"]').remove(); }
+
     }
     teamBox.append(el("h3", { style: "margin:14px 0 4px;font-size:1rem" }, "🏢 Entreprises du chantier"));
     for (const k of c.companyIds || []) {
@@ -668,7 +740,7 @@ function viewInfos(c) {
     else if (!companies.length) teamBox.append(el("p", { class: "hint" }, "Aucune entreprise : crée-les dans 👥 Utilisateurs."));
     const free = manageableUsers().filter((u) => !(c.members || {})[u.id] && u.role !== "super" && !(u.company && (c.companyIds || []).includes(u.company)));
     const sel = el("select", {}, el("option", { value: "" }, free.length ? "— choisir une personne —" : "(aucune autre personne : crée des comptes via 👥 Utilisateurs)"), ...free.map((u) => el("option", { value: u.id }, `${u.nom || u.email} (${u.email})`)));
-    const role = el("select", {}, el("option", { value: "poseur" }, "Installateur"), ...(Auth.isSuper ? [el("option", { value: "admin" }, "Administrateur du chantier")] : []));
+    const role = el("select", {}, el("option", { value: "poseur" }, "Installateur"), ...(Auth.canCreate ? [el("option", { value: "admin" }, "Administrateur du chantier")] : []));
     teamBox.append(el("div", { class: "grid", style: "margin-top:10px" }, el("label", {}, "Ajouter", sel), el("label", {}, "Rôle", role)),
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: async () => { if (!sel.value) return toast("Choisis une personne"); await setMember(c, sel.value, role.value); toast("Ajouté à l’équipe"); drawTeam(); } }, "＋ Ajouter à l’équipe")),
       el("p", { class: "hint" }, "Par défaut, tous les membres voient tous les candélabres et réserves. Pour limiter un installateur à certains points : choisis « Voit seulement les siens », puis affecte-lui ses candélabres (fiche du candélabre, ou sélection au lasso sur la carte › Affecter). L’installateur peut renseigner les photos et étapes mais ne peut ni créer de candélabre ni de réserve ; l’administrateur gère tout le chantier." + (Auth.isSuper ? "" : " Seul un super-administrateur peut nommer un administrateur de chantier.")));
@@ -770,7 +842,7 @@ function viewInfos(c) {
       : el("p", { class: "hint" }, "Envoi sur Drive non activé (voir README, étape « Google Drive »).")));
 
   /* Danger */
-  if (Auth.isSuper) app.append(el("div", { class: "card" }, el("button", { class: "danger", type: "button", onclick: async () => {
+  if (canAdmin(c)) app.append(el("div", { class: "card" }, el("button", { class: "danger", type: "button", onclick: async () => {
     if (!confirm(`Supprimer définitivement le chantier « ${c.nom || "sans nom"} », ses candélabres, réserves et photos${Sync.user ? " pour TOUS les utilisateurs de la base partagée" : " (sur cet appareil)"} ?\nLes fichiers déjà envoyés sur Drive ne sont pas supprimés.`)) return;
     await withBusy(async () => {
       const del = [["chantiers", c.id]];
@@ -867,10 +939,7 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
   app.append(el("div", { class: "card" },
     el("div", { class: "row" }, el("div", { style: "flex:1" }, bar(pr.pct)), el("span", { class: `badge s${pr.status}` }, `${STATUS[pr.status]} · ${pr.D}/${pr.T}`)),
     el("div", { class: "grid", style: "margin-top:12px" },
-      el("label", {}, mastId(p) ? "Code = ID du mât" : "Code du candélabre", el("input", { value: p.code, disabled: !!mastId(p) || !canAdmin(c), onchange: async (e) => {
-        const v = e.target.value.trim() || p.code; const dup = polesOf(c.id).find((x) => x.id !== p.id && x.code === v);
-        if (dup) toast(`⚠️ Le code ${v} existe déjà`); p.code = v; e.target.value = v; await savePole(p); if (host) refreshView(); else $("#title").textContent = v;
-      } })),
+      mastId(p) ? null : el("div", { class: "full hint" }, "⚠️ ID incomplet : renseigne tous les champs de « Identification du mât » ci-dessous."),
       el("div", { class: "full" }, el("label", {}, "Position GPS"),
         el("div", { class: "row", style: "margin-top:4px" }, lat, lng),
         el("div", { class: "btns" }, el("button", { type: "button", onclick: async () => {
@@ -912,7 +981,7 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
         } }), "🏢 " + companyName(k))), ...team.map((id) => el("label", { class: "check" }, el("input", { type: "checkbox", checked: (p.assign || []).includes(id), onchange: async (e) => {
           const a = new Set(p.assign || []); if (e.target.checked) a.add(id); else a.delete(id); p.assign = [...a]; await savePole(p);
         } }), userName(id) + (c.members[id] === "admin" ? " (admin)" : ""))))
-      : el("p", { class: "hint" }, "Ajoute d’abord des personnes dans l’onglet Chantier › Équipe.")));
+      : el("p", { class: "hint" }, "Aucune personne ni entreprise : crée-les dans 👥 Utilisateurs.")));
   }
 
   /* Étapes */
@@ -992,7 +1061,7 @@ function openViewer(url, caption) {
 
 /* =============================== UTILISATEURS (super-administrateur) =============================== */
 function viewUsers() {
-  setHeader("Utilisateurs", Auth.isSuper ? "Comptes et accès" : "Comptes installateurs", "#/");
+  setHeader("Utilisateurs", Auth.canCreate ? "Comptes et accès" : "Comptes installateurs", "#/");
   const app = $("#app");
   const email = el("input", { type: "email", placeholder: "adresse e-mail", autocapitalize: "none", autocomplete: "off" });
   const nom = el("input", { placeholder: "Prénom Nom" });
@@ -1005,7 +1074,7 @@ function viewUsers() {
       const n = users.filter((u) => u.company === k.id).length;
       coBox.append(el("div", { class: "member" }, el("div", {}, el("b", {}, k.nom), el("div", { class: "hint" }, `${n} utilisateur(s)`)),
         el("button", { type: "button", class: "small", onclick: async () => { const v = prompt("Nom de l’entreprise :", k.nom); if (!v || !v.trim()) return; k.nom = v.trim(); await Sync.saveCompany(k); drawCo(); draw(); } }, "✏️"),
-        Auth.isSuper ? el("button", { type: "button", class: "small danger", onclick: async () => {
+        Auth.canCreate ? el("button", { type: "button", class: "small danger", onclick: async () => {
           if (!confirm(`Supprimer l’entreprise « ${k.nom} » ? Ses ${n} utilisateur(s) n’auront plus d’entreprise et elle sera retirée des chantiers.`)) return;
           for (const u of users.filter((x) => x.company === k.id)) { u.company = ""; await Sync.saveUser(u); }
           for (const c of chantiers.filter((x) => (x.companyIds || []).includes(k.id))) { c.companyIds = c.companyIds.filter((i) => i !== k.id); await saveChantier(c); }
@@ -1019,42 +1088,122 @@ function viewUsers() {
       await Sync.saveCompany({ id: uid(), nom: v, createdBy: Auth.uid }); nm.value = ""; toast("Entreprise ajoutée"); drawCo(); draw();
     } }, "Ajouter")), el("p", { class: "hint" }, "Chaque utilisateur peut appartenir à une entreprise (champ « Entreprise » de sa fiche). Affecter une entreprise à un chantier ou à des candélabres vaut pour tous ses membres."));
   };
-  const draw = () => {
-    list.replaceChildren();
-    const myAdmin = chantiers.filter((c) => canAdmin(c)); // chantiers sur lesquels je peux placer des gens
-    const roleLabel = (u) => u.role === "super" ? "Super-administrateur" : chantiers.some((c) => c.members && c.members[u.id] === "admin") ? "Administrateur de chantier" : "Installateur";
-    for (const u of [...manageableUsers()].sort((a, b) => (a.nom || a.email || "").localeCompare(b.nom || b.email || "", "fr"))) {
-      const mine = chantiers.filter((c) => c.members && c.members[u.id]), self = u.id === Auth.uid;
-      const roleSel = Auth.isSuper && !self ? el("select", { onchange: async (e) => {
-        const toSuper = e.target.value === "super";
-        if (!confirm(toSuper ? `Donner TOUS les droits (super-administrateur) à ${u.nom || u.email} ?` : `Retirer les droits de super-administrateur à ${u.nom || u.email} ?`)) { e.target.value = u.role === "super" ? "super" : "user"; return; }
-        u.role = toSuper ? "super" : "user"; await Sync.saveUser(u); toast("Rôle modifié"); draw();
-      } }, el("option", { value: "user", selected: u.role !== "super" }, "Utilisateur (selon ses chantiers)"), el("option", { value: "super", selected: u.role === "super" }, "Super-administrateur")) : null;
-      const rows = u.role === "super" ? [el("p", { class: "hint" }, "Accès à tous les chantiers.")] : myAdmin.map((c) => {
-        const cur = (c.members && c.members[u.id]) || "";
-        return el("label", {}, c.nom || "Chantier sans nom", el("select", { disabled: !Auth.isSuper && cur === "admin", onchange: async (e) => { await setMember(c, u.id, e.target.value); toast("Rôle modifié"); draw(); } },
-          el("option", { value: "", selected: !cur }, "— aucun accès —"), el("option", { value: "poseur", selected: cur === "poseur" }, "Installateur"),
-          ...(Auth.isSuper ? [el("option", { value: "admin", selected: cur === "admin" }, "Administrateur du chantier")] : (cur === "admin" ? [el("option", { value: "admin", selected: true }, "Administrateur du chantier")] : []))));
-      });
-      list.append(el("div", { class: "card user-card" },
-        el("div", {}, el("b", {}, u.nom || "(sans nom)"), el("span", { class: "badge " + (u.role === "super" ? "s2" : "s1"), style: "margin-left:8px" }, roleLabel(u)),
-          el("div", { class: "hint" }, u.email || "")),
-        roleSel ? el("label", {}, "Rôle général", roleSel) : null,
-        u.role === "super" ? null : el("label", {}, "Entreprise", el("select", { onchange: async (e) => { u.company = e.target.value; await Sync.saveUser(u); toast("Entreprise enregistrée"); draw(); } },
-          el("option", { value: "", selected: !companyById(u.company) }, "— aucune —"), ...companies.map((k) => el("option", { value: k.id, selected: k.id === u.company }, k.nom)))),
-        rows.length ? el("div", { class: "hint", style: "margin-top:8px;font-weight:700" }, "Accès par chantier") : null,
-        ...rows,
-        el("div", { class: "btns" },
-          el("button", { type: "button", class: "small", onclick: async () => { const n = prompt("Nom affiché :", u.nom || ""); if (n === null) return; u.nom = n.trim(); await Sync.saveUser(u); draw(); } }, "✏️ Nom"),
-          el("button", { type: "button", class: "small", onclick: async () => { try { await Sync.resetPassword(u.email); toast("E-mail de réinitialisation envoyé à " + u.email, 4000); } catch (e) { toast("⚠️ " + (e.code || e.message)); } } }, "🔑 Nouveau mot de passe"),
-          Auth.isSuper && !self ? el("button", { type: "button", class: "small danger", onclick: async () => {
-            if (!confirm(`Supprimer l’accès de ${u.nom || u.email} ? Il sera retiré de tous les chantiers.\n(Pour effacer aussi son compte de connexion, supprime-le dans la console Firebase › Authentication.)`)) return;
-            for (const c of mine) await setMember(c, u.id, ""); await Sync.deleteUser(u.id); toast("Utilisateur supprimé");
-          } }, "Supprimer") : null)));
-    }
-    if (!users.length) list.append(el("p", { class: "hint" }, "Aucun utilisateur pour l’instant."));
+  /* Liste compacte : recherche, filtres, sélection multiple, fiche détaillée à la demande */
+  const F = { q: "", co: "", role: "", ch: "", flag: "" }, sel = new Set(); let shown = 25;
+  const roleOfU = (u) => u.role === "super" ? "super" : chantiers.some((c) => c.members && c.members[u.id] === "admin") ? "admin" : "poseur";
+  const ROLE = { super: "Super-admin", admin: "Admin chantier", poseur: "Installateur" };
+  const chOf = (u) => chantiers.filter((c) => (c.members && c.members[u.id]) || (u.company && (c.companyIds || []).includes(u.company)));
+  const flags = (u) => [...(u.role !== "super" && !chOf(u).length ? ["nochantier"] : []), ...(u.role !== "super" && !companyById(u.company) ? ["noco"] : []), ...(!u.lastLogin ? ["never"] : [])];
+  const FLAGL = { nochantier: "sans chantier", noco: "sans entreprise", never: "jamais connecté" };
+  const myAdmin = () => chantiers.filter((c) => canAdmin(c));
+  const stats = el("div", { class: "hint" }), bulk = el("div", { class: "card bulk", hidden: true }), tbl = el("div", { class: "utable" });
+  const matches = (u) => {
+    const q = F.q.trim().toLowerCase();
+    if (q && !((u.nom || "") + " " + (u.email || "")).toLowerCase().includes(q)) return false;
+    if (F.co && (F.co === "none" ? !!companyById(u.company) : u.company !== F.co)) return false;
+    if (F.role && roleOfU(u) !== F.role) return false;
+    if (F.ch && !chOf(u).some((c) => c.id === F.ch)) return false;
+    if (F.flag && !flags(u).includes(F.flag)) return false;
+    return true;
   };
-  app.append(el("div", { class: "card" }, el("h2", {}, "＋ Créer un utilisateur"),
+  const canTouch = (u, c) => { const cur = (c.members && c.members[u.id]) || ""; return u.role !== "super"; };
+  const detail = (u) => {
+    const self = u.id === Auth.uid, mine = chantiers.filter((c) => c.members && c.members[u.id]);
+    const roleSel = Auth.isSuper && !self ? el("select", { onchange: async (e) => {
+      const toSuper = e.target.value === "super";
+      if (!confirm(toSuper ? `Donner TOUS les droits (super-administrateur) à ${u.nom || u.email} ?` : `Retirer les droits de super-administrateur à ${u.nom || u.email} ?`)) { e.target.value = u.role === "super" ? "super" : "user"; return; }
+      u.role = toSuper ? "super" : "user"; await Sync.saveUser(u); toast("Rôle modifié"); draw(); ov.remove(); detail(u);
+    } }, el("option", { value: "user", selected: u.role !== "super" }, "Utilisateur (selon ses chantiers)"), el("option", { value: "super", selected: u.role === "super" }, "Super-administrateur")) : null;
+    const rows = u.role === "super" ? [el("p", { class: "hint" }, "Accès à tous les chantiers.")] : myAdmin().map((c) => {
+      const cur = (c.members && c.members[u.id]) || "", viaCo = !cur && u.company && (c.companyIds || []).includes(u.company);
+      return el("label", {}, (c.nom || "Chantier sans nom") + (viaCo ? " (via l’entreprise)" : ""), el("select", { disabled: false, onchange: async (e) => { await setMember(c, u.id, e.target.value); toast("Rôle modifié"); draw(); } },
+        el("option", { value: "", selected: !cur }, viaCo ? "— via son entreprise —" : "— aucun accès —"), el("option", { value: "poseur", selected: cur === "poseur" }, "Installateur"),
+        ...(true ? [el("option", { value: "admin", selected: cur === "admin" }, "Administrateur du chantier")] : (cur === "admin" ? [el("option", { value: "admin", selected: true }, "Administrateur du chantier")] : []))));
+    });
+    const ov = el("div", { class: "modal-ov" }, el("div", { class: "modal wiz" },
+      el("h2", {}, u.nom || "(sans nom)"), el("div", { class: "hint" }, u.email || ""),
+      roleSel ? el("label", {}, "Rôle général", roleSel) : null,
+      u.role === "super" ? null : el("label", {}, "Entreprise", el("select", { onchange: async (e) => { u.company = e.target.value; await Sync.saveUser(u); toast("Entreprise enregistrée"); draw(); } },
+        el("option", { value: "", selected: !companyById(u.company) }, "— aucune —"), ...companies.map((k) => el("option", { value: k.id, selected: k.id === u.company }, k.nom)))),
+      rows.length ? el("div", { class: "hint", style: "margin-top:8px;font-weight:700" }, "Accès par chantier") : null, ...rows,
+      el("div", { class: "btns" },
+        el("button", { type: "button", class: "small", onclick: async () => { const n = prompt("Nom affiché :", u.nom || ""); if (n === null) return; u.nom = n.trim(); await Sync.saveUser(u); draw(); ov.remove(); detail(u); } }, "✏️ Nom"),
+        el("button", { type: "button", class: "small", onclick: async () => { try { await Sync.resetPassword(u.email); toast("E-mail de réinitialisation envoyé à " + u.email, 4000); } catch (e) { toast("⚠️ " + (e.code || e.message), 4000); } } }, "🔑 Mot de passe"),
+        Auth.canCreate && u.role !== "super" && !self ? el("button", { type: "button", class: "small danger", onclick: async () => {
+          if (!confirm(`Supprimer l’accès de ${u.nom || u.email} ? Il sera retiré de tous les chantiers.\n(Pour effacer aussi son compte de connexion, supprime-le dans la console Firebase › Authentication.)`)) return;
+          for (const c of mine) await setMember(c, u.id, ""); await Sync.deleteUser(u.id); toast("Utilisateur supprimé"); ov.remove(); draw();
+        } }, "Supprimer") : null, el("button", { type: "button", class: "small", onclick: () => ov.remove() }, "Fermer"))));
+    document.body.append(ov);
+  };
+  const drawBulk = () => {
+    bulk.hidden = !sel.size; if (!sel.size) return;
+    const targets = () => users.filter((u) => sel.has(u.id) && u.role !== "super");
+    const coS = el("select", {}, el("option", { value: "" }, "— aucune —"), ...companies.map((k) => el("option", { value: k.id }, k.nom)));
+    const chS = el("select", {}, ...myAdmin().map((c) => el("option", { value: c.id }, c.nom || "Chantier sans nom"))), rS = el("select", {}, el("option", { value: "poseur" }, "Installateur"), ...(Auth.canCreate ? [el("option", { value: "admin" }, "Administrateur")] : []));
+    bulk.replaceChildren(el("b", {}, `${sel.size} sélectionné(s)`),
+      el("div", { class: "row" }, el("span", { class: "hint" }, "Entreprise :"), coS, el("button", { type: "button", class: "small", onclick: async () => { for (const u of targets()) { u.company = coS.value; await Sync.saveUser(u); } toast("Entreprise appliquée"); draw(); } }, "Appliquer")),
+      el("div", { class: "row" }, el("span", { class: "hint" }, "Chantier :"), chS, rS,
+        el("button", { type: "button", class: "small", onclick: async () => { const c = chantierById(chS.value); if (!c) return; let n = 0; for (const u of targets()) if (canTouch(u, c)) { await setMember(c, u.id, rS.value); n++; } toast(`${n} accès donné(s)`); draw(); } }, "Donner l’accès"),
+        el("button", { type: "button", class: "small danger", onclick: async () => { const c = chantierById(chS.value); if (!c || !confirm("Retirer les personnes sélectionnées de ce chantier ?")) return; let n = 0; for (const u of targets()) if (c.members && c.members[u.id] && canTouch(u, c)) { await setMember(c, u.id, ""); n++; } toast(`${n} accès retiré(s)`); draw(); } }, "Retirer")),
+      el("div", { class: "btns" }, el("button", { type: "button", class: "small", onclick: async () => { let n = 0; for (const u of targets()) { try { await Sync.resetPassword(u.email); n++; } catch {} } toast(`${n} e-mail(s) de réinitialisation envoyé(s)`, 4000); } }, "🔑 Envoyer le lien de mot de passe"),
+        el("button", { type: "button", class: "small", onclick: () => { sel.clear(); draw(); } }, "Tout désélectionner")));
+  };
+  const rowEl = (u) => { const co = companyById(u.company), n = chOf(u).length; return el("div", { class: "urow" },
+        el("input", { type: "checkbox", checked: sel.has(u.id), "aria-label": "Sélectionner", onchange: (e) => { e.target.checked ? sel.add(u.id) : sel.delete(u.id); drawBulk(); } }),
+        el("div", { class: "uinfo", onclick: () => detail(u) }, el("b", {}, u.nom || "(sans nom)"), el("div", { class: "hint" }, u.email || ""),
+          el("div", { class: "upills" }, el("span", { class: "badge " + (u.role === "super" ? "s2" : "s1") }, ROLE[roleOfU(u)]), co ? el("span", { class: "badge s0" }, "🏢 " + co.nom) : null,
+            el("span", { class: "hint" }, `${n} chantier(s)`), ...flags(u).map((f) => el("span", { class: "upill warn" }, FLAGL[f])))),
+        el("button", { type: "button", class: "small", onclick: () => detail(u) }, "Ouvrir")); };
+  let view = "list";
+  const draw = () => {
+    const all = [...manageableUsers()].sort((a, b) => (a.nom || a.email || "").localeCompare(b.nom || b.email || "", "fr")), rows = all.filter(matches);
+    stats.textContent = `${all.length} compte(s) · ${companies.length} entreprise(s) · ${all.filter((u) => flags(u).includes("nochantier")).length} sans chantier · ${rows.length} affiché(s)`;
+    tbl.replaceChildren();
+    if (view === "co") { // vue par entreprise : un bloc repliable par entreprise
+      const groups = new Map(); for (const u of rows) { const k = companyById(u.company) ? u.company : ""; (groups.get(k) || groups.set(k, []).get(k)).push(u); }
+      for (const [k, list] of [...groups].sort((x, y) => (x[0] ? companyName(x[0]) : "zz").localeCompare(y[0] ? companyName(y[0]) : "zz", "fr"))) {
+        const d = el("details", { class: "ugroup" }, el("summary", {}, el("b", {}, k ? "🏢 " + companyName(k) : "Sans entreprise"), el("span", { class: "hint" }, ` · ${list.length} compte(s)`),
+          el("button", { type: "button", class: "small", style: "margin-left:8px", onclick: (ev) => { ev.preventDefault(); list.forEach((u) => sel.add(u.id)); draw(); } }, "Tout sélectionner")), ...list.map(rowEl));
+        d.open = !!(F.q || F.co || list.length <= 8); tbl.append(d);
+      }
+    } else for (const u of rows.slice(0, shown)) tbl.append(rowEl(u));
+    if (!rows.length) tbl.append(el("p", { class: "hint" }, all.length ? "Aucun compte ne correspond aux filtres." : "Aucun utilisateur pour l’instant."));
+    if (view !== "co" && rows.length > shown) tbl.append(el("div", { class: "btns" }, el("button", { type: "button", onclick: () => { shown += 25; draw(); } }, `Afficher plus (${rows.length - shown} restants)`)));
+    drawBulk();
+  };
+  const fsel = (label, opts, k) => el("select", { "aria-label": label, onchange: (e) => { F[k] = e.target.value; shown = 25; draw(); } }, ...opts.map(([v, l]) => el("option", { value: v }, l)));
+  const filt = el("div", { class: "card ufilt" }, el("input", { type: "search", placeholder: "Rechercher un nom, un e-mail…", oninput: (e) => { F.q = e.target.value; shown = 25; draw(); } }),
+    el("div", { class: "btns" }, el("button", { type: "button", class: "small", onclick: (e) => { view = view === "co" ? "list" : "co"; e.target.textContent = view === "co" ? "☰ Voir en liste" : "🏢 Grouper par entreprise"; draw(); } }, "🏢 Grouper par entreprise")),
+    el("div", { class: "row wrap" },
+      fsel("Entreprise", [["", "Toutes entreprises"], ["none", "Sans entreprise"], ...companies.map((k) => [k.id, k.nom])], "co"),
+      fsel("Rôle", [["", "Tous rôles"], ["super", "Super-admin"], ["admin", "Admin chantier"], ["poseur", "Installateur"]], "role"),
+      fsel("Chantier", [["", "Tous chantiers"], ...chantiers.map((c) => [c.id, c.nom || "Chantier sans nom"])], "ch"),
+      fsel("État", [["", "Tous états"], ["nochantier", "Sans chantier"], ["noco", "Sans entreprise"], ["never", "Jamais connecté"]], "flag")), stats);
+  const csvUsers = el("input", { type: "file", accept: ".csv,.txt,text/csv", hidden: true, onchange: async (e) => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    const { headers, rows } = parseCsv(decodeText(await f.arrayBuffer())), H = headers.map((h) => h.toLowerCase());
+    const ci = (re) => H.findIndex((h) => re.test(h)), iM = ci(/mail/), iN = ci(/nom|name/), iC = ci(/entreprise|soci|company/);
+    if (iM < 0) return toast("Colonne e-mail introuvable (titres attendus : e-mail ; nom ; entreprise)", 6000);
+    const todo = rows.map((r) => ({ em: (r[iM] || "").trim().toLowerCase(), nom: iN >= 0 ? (r[iN] || "").trim() : "", co: iC >= 0 ? (r[iC] || "").trim() : "" })).filter((x) => /^\S+@\S+\.\S+$/.test(x.em));
+    if (!todo.length) return toast("Aucune adresse valide dans ce fichier");
+    if (!confirm(`Créer ${todo.length} compte(s) ? (les adresses déjà existantes seront ignorées)`)) return;
+    const out = [["E-mail", "Nom", "Entreprise", "Mot de passe provisoire", "Résultat"]]; let ok = 0;
+    await withBusy(async (set) => {
+      for (const [i, x] of todo.entries()) {
+        set(`Création ${i + 1}/${todo.length}…`); const pw = Math.random().toString(36).slice(2, 6) + Math.random().toString(36).slice(2, 6).toUpperCase() + "7";
+        let co = x.co && companies.find((k) => k.nom.toLowerCase() === x.co.toLowerCase());
+        try {
+          if (x.co && !co) { co = { id: uid(), nom: x.co, createdBy: Auth.uid }; await Sync.saveCompany(co); }
+          const nid = await Sync.createUser(x.em, x.nom, pw); if (co) await Sync.saveUser({ id: nid, company: co.id }); out.push([x.em, x.nom, x.co, pw, "créé"]); ok++;
+        } catch (err) { out.push([x.em, x.nom, x.co, "", /already/.test(err.code || "") ? "existe déjà" : "échec : " + (err.code || err.message)]); }
+      }
+    }, "Création des comptes…");
+    download(new Blob(["\ufeff" + out.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(";")).join("\r\n")], { type: "text/csv" }), "comptes-crees.csv");
+    toast(`${ok} compte(s) créé(s) — le fichier des identifiants a été téléchargé`, 7000); drawCo(); draw();
+  } });
+  const make = el("details", { class: "card" }, el("summary", {}, el("b", {}, "＋ Créer un utilisateur")),
+    el("div", { class: "btns" }, el("button", { type: "button", onclick: () => csvUsers.click() }, "📥 Créer plusieurs comptes (CSV : e-mail ; nom ; entreprise)"), csvUsers),
+
     el("div", { class: "grid" }, el("label", {}, "E-mail", email), el("label", {}, "Nom", nom), el("label", {}, "Mot de passe provisoire", pass), el("label", {}, "Entreprise", coSel)),
     el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: async (e) => {
       const em = email.value.trim(), pw = pass.value;
@@ -1064,8 +1213,9 @@ function viewUsers() {
       catch (err) { toast("⚠️ " + (/already/.test(err.code) ? "Cette adresse a déjà un compte" : /weak/.test(err.code) ? "Mot de passe trop faible" : err.code || err.message), 5000); }
       e.target.disabled = false;
     } }, "Créer le compte")),
-    el("p", { class: "hint" }, "Communique-lui son e-mail et ce mot de passe provisoire ; il pourra le changer via « Mot de passe oublié » (bouton 🔑). Ensuite, donne-lui un rôle et un chantier dans sa fiche ci-dessous.")),
-    list);
+    el("p", { class: "hint" }, "Communique-lui son e-mail et ce mot de passe provisoire ; il pourra le changer via « Mot de passe oublié » (bouton 🔑). Ensuite, donne-lui un rôle et un chantier dans sa fiche ci-dessous.")
+  );
+  app.append(make, filt, bulk, tbl);
   app.insertBefore(coBox, app.firstChild); drawCo(); draw();
 }
 

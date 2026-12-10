@@ -45,7 +45,7 @@ const Sync = (() => {
   function canWrite(coll, obj) { // même logique que les règles Firestore : on n'envoie que ce qu'on a le droit d'écrire
     if (!Auth.on || Auth.isSuper) return true;
     const r = roleOf(chantierById(coll === "chantiers" ? obj.id : obj.chantierId));
-    if (coll === "chantiers") return r === "admin";
+    if (coll === "chantiers") return r === "admin" || r === "poseur"; // l'installateur enregistre les dates de chantier
     return !!r;
   }
   function push(coll, obj) { if (ok() && obj && obj.id && canWrite(coll, obj)) track(db.collection(coll).doc(obj.id).set(clean(obj), { merge: true })); }
@@ -128,9 +128,9 @@ const Sync = (() => {
   async function ensureProfile() {
     try {
       const all = await db.collection("users").get({ source: "server" });
-      if (all.docs.some((d) => d.id === user.uid)) return;
+      if (all.docs.some((d) => d.id === user.uid)) { db.collection("users").doc(user.uid).set({ lastLogin: Date.now() }, { merge: true }).catch(() => {}); return; }
       const first = !all.docs.some((d) => d.data().role === "super");
-      await db.collection("users").doc(user.uid).set({ email: user.email || "", nom: prettyName(user.email), role: first ? "super" : "user" });
+      await db.collection("users").doc(user.uid).set({ email: user.email || "", nom: prettyName(user.email), role: first ? "super" : "user", lastLogin: Date.now() });
       toast(first ? "✅ Compte super-administrateur créé" : "✅ Compte enregistré", 3500);
     } catch (e) { console.warn("Fiche utilisateur", e); toast("⚠️ Profil non créé (" + ((e && e.code) || "erreur") + ") : vérifie les règles Firestore et ta connexion", 8000); }
   }

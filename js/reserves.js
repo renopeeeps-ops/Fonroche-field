@@ -44,12 +44,13 @@ function assignPicker(c, o, onChange, readOnly = false) {
     box.append(tags.length ? el("div", { class: "chips" }, ...tags.map((t) => el("span", { class: "chip on" }, t.l, readOnly ? null : el("button", { type: "button", class: "x2", "aria-label": "Retirer", onclick: () => { o[t.k] = o[t.k].filter((i) => i !== t.id); draw(); onChange && onChange(); } }, " ✕"))))
       : el("p", { class: "hint" }, "Non affectée."));
     if (readOnly) return;
-    const opts = [...(c.companyIds || []).filter((k) => !(o.assignCo || []).includes(k)).map((k) => el("option", { value: "co:" + k }, "🏢 " + companyName(k))),
+    const opts = [...companies.map((k) => k.id).filter((k) => !(o.assignCo || []).includes(k)).map((k) => el("option", { value: "co:" + k }, "🏢 " + companyName(k))),
       ...team.filter((id) => !(o.assign || []).includes(id)).map((id) => el("option", { value: id }, "👤 " + userName(id)))];
-    if (!opts.length) return;
+    if (!opts.length) { box.append(el("p", { class: "hint" }, "Aucune personne ni entreprise disponible : crée-les dans 👥 Utilisateurs, puis ajoute-les au chantier (Chantier › Équipe).")); return; }
     const sel = el("select", {}, el("option", { value: "" }, "＋ Affecter à…"), ...opts);
     sel.onchange = () => {
       const v = sel.value; if (!v) return;
+      if (v.startsWith("co:") && !(c.companyIds || []).includes(v.slice(3))) { c.companyIds = [...(c.companyIds || []), v.slice(3)]; saveChantier(c); } // l'entreprise rejoint le chantier
       if (v.startsWith("co:")) { o.assignCo = [...(o.assignCo || []), v.slice(3)]; toast(`Affectée à ${companyName(v.slice(3))} — comptes : ${accountNames([], [v.slice(3)]).join(", ") || "aucun compte rattaché"}`, 6000); }
       else o.assign = [...(o.assign || []), v];
       draw(); onChange && onChange();

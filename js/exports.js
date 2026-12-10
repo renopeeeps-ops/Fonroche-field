@@ -16,7 +16,7 @@ function buildCsv(c, ids) {
   const rows = [head];
   for (const p of polesSel(c, ids).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))) {
     const pr = progress(c, p);
-    rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.gamme || "", p.taille || "", p.variante ? "." + p.variante : "", String(p.variante) === "1" ? "SC" : p.option || "", p.num || "", p.agl, p.agl ? p.aglSrc || "" : "", p.gw ? "Oui" : "Non", p.gwId || "", p.gwId ? p.gwSrc || "" : "", (p.assign || []).map(userName).concat((p.assignCo || []).map((k) => companyName(k))).join(" + "), ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
+    rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.gamme || "", p.taille || "", p.variante ? "." + p.variante : "", String(p.variante) === "1" && !isSky(p.gamme) ? "SC" : [p.option, p.sens].filter(Boolean).join(" "), p.num || "", p.agl, p.agl ? p.aglSrc || "" : "", p.gw ? "Oui" : "Non", p.gwId || "", p.gwId ? p.gwSrc || "" : "", (p.assign || []).map(userName).concat((p.assignCo || []).map((k) => companyName(k))).join(" + "), ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
       ...allSteps(c).flatMap((st) => { if (st.kind === "gw" && !p.gw) return ["", ""]; const s = p.steps[st.id]; return [s && s.date ? frDate(s.date) : "", s ? s.photoIds.length : 0]; }),
       reservesOfPole(p.id).filter(isOpenRes).length, reservesOfPole(p.id).length, p.notes]);
   }
@@ -246,7 +246,7 @@ function exportStructure(c) {
   const data = { app: "suivi-chantier", version: 1,
     chantier: { nom: c.nom, client: c.client, commune: c.commune, poseur: c.poseur, debut: c.debut, fin: c.fin, prevu: c.prevu, champs: c.champs || [], idOpts: c.idOpts || {},
       etapes: c.etapes.map(({ label, hint, photoRequired, kind }) => ({ label, hint, photoRequired, kind })) },
-    candelabres: polesOf(c.id).map((p) => ({ code: p.code, gamme: p.gamme || "", taille: p.taille || "", variante: p.variante || "", option: p.option || "", num: p.num || "", agl: p.agl, gw: !!p.gw, gwId: p.gwId || "", modele: p.modele || "", extra: p.extra || {}, lat: p.lat, lng: p.lng, notes: p.notes })) };
+    candelabres: polesOf(c.id).map((p) => ({ code: p.code, gamme: p.gamme || "", taille: p.taille || "", variante: p.variante || "", option: p.option || "", sens: p.sens || "", num: p.num || "", agl: p.agl, gw: !!p.gw, gwId: p.gwId || "", modele: p.modele || "", extra: p.extra || {}, lat: p.lat, lng: p.lng, notes: p.notes })) };
   download(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }), `Structure - ${baseName(c)}.json`);
 }
 async function importStructure(file) {
@@ -256,6 +256,6 @@ async function importStructure(file) {
   c.etapes = (data.chantier.etapes || CONFIG.etapes).map((e) => ({ id: uid(), label: e.label, hint: e.hint || "", photoRequired: e.photoRequired !== false, ...(e.kind ? { kind: e.kind } : {}) }));
   c.members = {}; c.memberIds = []; claimChantier(c);
   await saveChantier(c); chantiers.push(c);
-  for (const x of data.candelabres || []) { const p = Object.assign(newPole(c.id, x.code), { gamme: x.gamme || "", taille: x.taille || "", variante: x.variante || "", option: x.option || "", num: x.num || nextNum(c.id), agl: x.agl || "", gw: !!x.gw, gwId: x.gwId || "", modele: x.modele || "", extra: x.extra || {}, lat: x.lat ?? "", lng: x.lng ?? "", notes: x.notes || "" }); await savePole(p); poles.push(p); }
+  for (const x of data.candelabres || []) { const p = Object.assign(newPole(c.id, x.code), { gamme: x.gamme || "", taille: x.taille || "", variante: x.variante || "", option: x.option || "", sens: x.sens || "", num: x.num || nextNum(c.id), agl: x.agl || "", gw: !!x.gw, gwId: x.gwId || "", modele: x.modele || "", extra: x.extra || {}, lat: x.lat ?? "", lng: x.lng ?? "", notes: x.notes || "" }); await savePole(p); poles.push(p); }
   return c;
 }
