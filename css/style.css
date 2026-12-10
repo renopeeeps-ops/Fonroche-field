@@ -310,3 +310,8 @@ body.gate #login{z-index:85}
 .ufilt input[type=search]{width:100%;margin-bottom:8px}.row.wrap{flex-wrap:wrap}.bulk .row{margin:6px 0}
 .utable{background:#fff;border-radius:var(--radius);border:1px solid var(--line);padding:4px 10px}
 .ugroup{border-bottom:1px solid var(--line);padding:4px 0}.ugroup>summary{cursor:pointer;padding:6px 0}
+.urow input[type=checkbox]{width:22px;height:22px;min-width:22px;flex:none;margin:0;padding:0}
+.urow>button{flex:none;width:auto;margin:0;white-space:nowrap}
+.urow .uinfo{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.urow .upills .badge{white-space:nowrap}
+.ugroup .urow{padding-left:0}
