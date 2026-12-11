@@ -42,7 +42,9 @@ function planSheets(items, S) { // items : [{p, x, y}] en Lambert-93 (m)
   (function split(a) {
     const b = bbox(a), w = b.x1 - b.x0, h = b.y1 - b.y0;
     if ((w <= gw && h <= gh) || a.length === 1) { out.push({ items: a, bb: b }); return; }
-    const key = w / gw >= h / gh ? "x" : "y", s = [...a].sort((u, v) => u[key] - v[key]), mid = Math.ceil(s.length / 2);
+    const key = w / gw >= h / gh ? "x" : "y", s = [...a].sort((u, v) => u[key] - v[key]);
+    let mid = Math.ceil(s.length / 2), best = -1; // coupure dans le plus grand vide entre deux amas (entre 25 % et 75 % des points)
+    for (let i = Math.max(1, Math.floor(s.length * 0.25)); i <= Math.min(s.length - 1, Math.ceil(s.length * 0.75)); i++) { const g = s[i][key] - s[i - 1][key]; if (g > best) { best = g; mid = i; } }
     split(s.slice(0, mid)); split(s.slice(mid));
   })(items);
   return out;
@@ -60,16 +62,16 @@ async function tileCanvas(cx, cy, wM, hM, wPx, hPx) {
   for (let X = Math.floor(x0); X <= Math.floor(x1); X++) for (let Y = Math.floor(y0); Y <= Math.floor(y1); Y++) list.push([X, Y]);
   if (list.length > 120) return null;
   const cv = document.createElement("canvas"); cv.width = wPx; cv.height = hPx;
-  const g = cv.getContext("2d"); g.fillStyle = "#e5e7eb"; g.fillRect(0, 0, wPx, hPx);
+  const g = cv.getContext("2d"); g.fillStyle = "#3a3f47"; g.fillRect(0, 0, wPx, hPx); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high"; // fond sombre : aucun liseré clair entre les tuiles
   let okN = 0;
-  const load = async ([X, Y]) => {
+  const load = async ([X, Y], tries = 2) => {
     try {
       const url = CONFIG.tilesSat.replace("{z}", z).replace("{x}", X).replace("{y}", Y);
       const r = await fetch(url, { mode: "cors" }); if (!r.ok) throw new Error(r.status);
       const bmp = await createImageBitmap(await r.blob());
       const dx = (X - x0) / (x1 - x0) * wPx, dy = (Y - y0) / (y1 - y0) * hPx, dw = wPx / (x1 - x0), dh = hPx / (y1 - y0);
-      g.drawImage(bmp, Math.floor(dx), Math.floor(dy), Math.ceil(dw) + 1, Math.ceil(dh) + 1); okN++;
-    } catch {}
+      g.drawImage(bmp, 0.5, 0.5, bmp.width - 1, bmp.height - 1, Math.floor(dx), Math.floor(dy), Math.ceil(dw) + 1, Math.ceil(dh) + 1); okN++; // bords de tuile exclus (pas de fondu avec le fond)
+    } catch { if (tries > 1) await load([X, Y], tries - 1); }
   };
   for (let i = 0; i < list.length; i += 8) await Promise.all(list.slice(i, i + 8).map(load));
   return okN ? cv : null;
@@ -136,7 +138,9 @@ async function drawPlanPage(doc, c, o) {
   const placed = []; // rectangles déjà occupés (étiquettes et repères)
   const inFrame = (x, y, m = 2) => x > L + m && x < Rr - m && y > T + m && y < B - m;
   const hit = (r) => placed.some((q) => r.x < q.x + q.w && r.x + r.w > q.x && r.y < q.y + q.h && r.y + r.h > q.y);
-  const marks = o.poles.map((it) => ({ it, q: toMM(it.p.lat, it.p.lng) })).filter((m) => inFrame(m.q.x, m.q.y));
+  const marksAll = o.poles.map((it) => ({ it, q: toMM(it.p.lat, it.p.lng) })).filter((m) => inFrame(m.q.x, m.q.y));
+  const marks = o.mode === "overview" || !o.own ? marksAll : marksAll.filter((m) => o.own.has(m.it.p.id)); // points de cette planche
+  const ghosts = o.mode === "overview" || !o.own || o.ghost === false ? [] : marksAll.filter((m) => !o.own.has(m.it.p.id)); // points d'une autre planche
   for (const m of marks) placed.push({ x: m.q.x - 3.6, y: m.q.y - 3.6, w: 7.2, h: 7.2 });
   if (o.mode === "overview") {
     for (const m of marks) { doc.setFillColor(...ORANGE_P).setDrawColor(255, 255, 255).setLineWidth(0.3).circle(m.q.x, m.q.y, 1, "FD"); }
@@ -147,6 +151,10 @@ async function drawPlanPage(doc, c, o) {
       doc.setFillColor(...NAVY).rect(a.x - w / 2, a.y - h / 2, 11, 6, "F"); doc.setTextColor(255, 255, 255).text(`P${sh.n}`, a.x - w / 2 + 1.5, a.y - h / 2 + 4.4);
     }
   } else {
+    for (const m of ghosts) { // voisins : pastille grise + n° de planche, sans identifiant
+      const { x, y } = m.q; doc.setFillColor(150, 155, 165).setDrawColor(255, 255, 255).setLineWidth(0.3).circle(x, y, 1.1, "FD");
+      const pn = o.sheetOf && o.sheetOf.get(m.it.p.id); if (pn) { doc.setFont("helvetica", "bold").setFontSize(6.5).setTextColor(255, 255, 255); doc.text(`→ P${pn}`, x + 1.8, y + 0.9); }
+    }
     for (const m of marks) {
       const { x, y } = m.q; doc.setLineCap && doc.setLineCap("butt");
       for (const [col, lw] of [[[255, 255, 255], 0.9], [[220, 38, 38], 0.35]]) { // croix + cercle (halo blanc puis rouge)
@@ -243,10 +251,11 @@ async function buildPlanPdf(c, ids, opt, set) {
     await drawPlanPage(doc, c, { mode: "overview", center, S: OS, poles: located, sheets, total: sheets.length, withTiles: opt.tiles });
     first = false;
   }
+  const sheetOfAll = new Map(); for (const sh of sheets) for (const it of sh.items) sheetOfAll.set(it.p.id, sh.n);
   for (const sh of sheets) {
     set(`Planche ${sh.n}/${sheets.length}…`);
     if (!first) doc.addPage("a3", "landscape"); first = false;
-    await drawPlanPage(doc, c, { mode: "detail", center: sh.center, S, poles: located, num: sh.n, total: sheets.length, withTiles: opt.tiles });
+    await drawPlanPage(doc, c, { mode: "detail", center: sh.center, S, poles: located, own: new Set(sh.items.map((i) => i.p.id)), sheetOf: sheetOfAll, ghost: opt.ghost, num: sh.n, total: sheets.length, withTiles: opt.tiles });
   }
   const sheetOf = new Map(); for (const sh of sheets) for (const it of sh.items) sheetOf.set(it.p.id, sh.n);
   drawCoordTable(doc, c, located.map((it) => ({ sheet: sheetOf.get(it.p.id), p: it.p, x: it.x, y: it.y })).sort((a, b) => a.sheet - b.sheet || a.p.code.localeCompare(b.p.code, "fr", { numeric: true })), noPos);
@@ -257,16 +266,17 @@ function exportPlan(c, ids) {
   const sel = polesSel(c, ids), n = sel.filter(hasPos).length;
   if (!n) return toast("Aucun point positionné dans la sélection");
   const scale = el("select", {}, ...[[250, "1/250 – très précis (cadre ≈ 96 × 57 m)"], [500, "1/500 – recommandé (cadre ≈ 192 × 114 m)"], [1000, "1/1000 – vue large (cadre ≈ 384 × 228 m)"]].map(([v, t]) => el("option", { value: v, selected: v === 500 }, t)));
-  const over = el("input", { type: "checkbox", checked: true }), tiles = el("input", { type: "checkbox", checked: navigator.onLine });
+  const ghost = el("input", { type: "checkbox", checked: true }), over = el("input", { type: "checkbox", checked: true }), tiles = el("input", { type: "checkbox", checked: navigator.onLine });
   const ov = el("div", { class: "modal-ov" }, el("div", { class: "modal" }, el("h2", {}, `🗺 Plan d’implantation – ${n} point(s)`),
     el("label", {}, "Échelle des planches", scale),
     el("label", { class: "check" }, over, "Ajouter une planche d’ensemble (si plusieurs planches)"),
     el("label", { class: "check" }, tiles, "Fond satellite IGN (nécessite une connexion)"),
+    el("label", { class: "check" }, ghost, "Afficher en gris les points voisins d’une autre planche (→ Pn)"),
     el("p", { class: "hint" }, "PDF A3 paysage : planches zoomées avec quadrillage Lambert-93 en mètres, barre d’échelle, ID de chaque candélabre, puis tableau des coordonnées. À imprimer à 100 %."),
     el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: async () => {
       ov.remove();
       try {
-        const opt = { S: +scale.value, overview: over.checked, tiles: tiles.checked };
+        const opt = { S: +scale.value, overview: over.checked, tiles: tiles.checked, ghost: ghost.checked };
         const r = await withBusy((set) => buildPlanPdf(c, ids, opt, set), "Génération du plan…");
         const name = `Plan implantation - ${baseName(c)}${selTag(ids)}.pdf`;
         download(r.blob, name);
