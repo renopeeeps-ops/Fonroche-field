@@ -87,6 +87,37 @@ async function exportJson(c, ids) {
   autoFlush();
 }
 
+/* Logo du client : n'importe quel format image ou PDF -> PNG (400 px max) */
+async function logoFromFile(f) {
+  let src;
+  if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) {
+    if (!window.pdfjsLib) await new Promise((ok, ko) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"; s.onload = ok; s.onerror = () => ko(new Error("lecture PDF indisponible hors connexion")); document.head.append(s); });
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+    const pg = await pdf.getPage(1), vp0 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: 800 / Math.max(vp0.width, vp0.height) });
+    src = document.createElement("canvas"); src.width = vp.width; src.height = vp.height;
+    await pg.render({ canvasContext: src.getContext("2d"), viewport: vp }).promise;
+  } else {
+    const url = URL.createObjectURL(f);
+    try { src = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error("format d’image non pris en charge par ce navigateur")); i.src = url; }); }
+    finally { setTimeout(() => URL.revokeObjectURL(url), 5000); }
+  }
+  let w = src.naturalWidth || src.width, h = src.naturalHeight || src.height;
+  if (!w || !h) { w = 400; h = 200; }
+  const k = Math.min(1, 400 / Math.max(w, h)), cv = document.createElement("canvas");
+  cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
+  cv.getContext("2d").drawImage(src, 0, 0, cv.width, cv.height);
+  return cv.toDataURL("image/png");
+}
+/* place le logo client dans la boîte (x,y,maxW,maxH), aligné à droite si right */
+function drawClientLogo(doc, c, x, y, maxW, maxH, right) {
+  if (!c.logoClient) return;
+  try {
+    const p = doc.getImageProperties(c.logoClient), r = Math.min(maxW / p.width, maxH / p.height), w = p.width * r, h = p.height * r;
+    doc.addImage(c.logoClient, "PNG", right ? x + maxW - w : x, y + (maxH - h) / 2, w, h);
+  } catch {}
+}
+
 /* ---------- Dossier photographique PDF ---------- */
 async function buildDossierPdf(c, setMsg, ids) {
   const { jsPDF } = window.jspdf;
@@ -104,6 +135,7 @@ async function buildDossierPdf(c, setMsg, ids) {
   doc.setFont("helvetica", "normal").setFontSize(9.5).setTextColor(...GREY);
   const info = [["Commune", c.commune], ["Client", c.client], ["Installateur / entreprise", c.poseur],
     ["Période", [c.debut && frDate(c.debut), c.fin && frDate(c.fin)].filter(Boolean).join(" → ")], ["Édité le", frDate(today())]];
+  drawClientLogo(doc, c, PW - M - 45, y, 45, 20, true);
   let iy = y + 22;
   for (const [k, v] of info) if (v) { doc.text(`${k} : ${v}`, M + 42, iy); iy += 4.8; }
   y = Math.max(y + 34 * 434 / 600, iy) + 6;

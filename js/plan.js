@@ -181,6 +181,7 @@ async function drawPlanPage(doc, c, o) {
   const BY = FY + FH + 8; // 252
   doc.setDrawColor(...INK_P).setLineWidth(0.4).line(FX, BY - 1, FX + FW, BY - 1);
   try { doc.addImage(window.LOGO_DATA, "PNG", FX, BY + 1, 30, 30 * 434 / 600); } catch {}
+  drawClientLogo(doc, c, FX + FW - 40, BY + 1, 40, 18, true);
   doc.setFont("helvetica", "bold").setFontSize(14).setTextColor(...INK_P).text("PLAN D’IMPLANTATION", FX + 36, BY + 7);
   doc.setFontSize(11).setTextColor(...ORANGE_P).text(c.nom || "Chantier", FX + 36, BY + 13.5);
   doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(...GREY_P);

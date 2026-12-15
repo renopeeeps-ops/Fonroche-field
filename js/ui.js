@@ -709,6 +709,22 @@ function viewInfos(c) {
       field("Installateur / entreprise titulaire", "poseur"), field("Début prévisionnel", "debut", "date"), field("Fin prévisionnelle", "fin", "date"),
       field("Nombre de candélabres à installer", "prevu", "number", { min: 0, inputmode: "numeric" }))));
 
+  /* Logo du client : repris dans tous les rapports (dossier photo, plan) */
+  const logoBox = el("div", { class: "card" });
+  const drawLogo = () => {
+    const fi = el("input", { type: "file", accept: "image/*,application/pdf,.pdf,.svg,.heic,.heif,.webp,.avif,.bmp,.gif,.tif,.tiff", style: "display:none", onchange: async (e) => {
+      const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+      try { toast("Import du logo…"); c.logoClient = await logoFromFile(f); await saveChantier(c); toast("Logo du client enregistré"); drawLogo(); }
+      catch (err) { toast("Logo illisible : " + (err.message || err)); }
+    } });
+    logoBox.replaceChildren(el("h2", {}, "🖼️ Logo du client"),
+      el("p", { class: "hint" }, "Image (PNG, JPG, SVG, WebP, HEIC…) ou PDF. Il apparaît dans tous les rapports : dossier photographique et plans."),
+      c.logoClient ? el("div", { style: "background:#fff;border:1px solid #ddd;border-radius:8px;padding:8px;display:inline-block;margin:6px 0" }, el("img", { src: c.logoClient, alt: "Logo client", style: "max-height:70px;max-width:220px;display:block" })) : el("p", { class: "hint" }, "Aucun logo importé."),
+      el("div", { class: "btns" }, el("button", { type: "button", onclick: () => fi.click() }, c.logoClient ? "Remplacer le logo" : "Importer le logo"),
+        c.logoClient ? el("button", { type: "button", class: "danger", onclick: async () => { delete c.logoClient; await saveChantier(c); drawLogo(); } }, "Retirer") : ""), fi);
+  };
+  drawLogo(); app.append(logoBox);
+
   /* Équipe : qui travaille sur ce chantier (administrateurs de chantier et installateurs) */
   const teamBox = el("div", { class: "card" });
   const drawTeam = () => {
