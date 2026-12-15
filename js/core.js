@@ -289,6 +289,10 @@ function mastComplete(f) {
 }
 function mastId(f) { // identifiant complet, ou "" s'il manque une information
   if (!mastComplete(f) || !f.num) return "";
+  const sp = f.spec ? "-" + String(f.spec).trim().toUpperCase().replace(/\s+/g, "-").replace(/[\/\\]/g, "") : "";
+  return mastBase(f) + sp;
+}
+function mastBase(f) {
   const G = String(f.gamme).toUpperCase(), T = String(f.taille).toUpperCase();
   if (isNow(f.gamme)) return `${G}-${T}-${f.num}`;
   if (isSky(f.gamme)) return `${G}-${T}.1-${String(f.option).toUpperCase()}-${skyHelia(f.option) ? String(f.sens).toUpperCase() + "-" : ""}${f.num}`;
@@ -298,7 +302,7 @@ function mastId(f) { // identifiant complet, ou "" s'il manque une information
 function applyMast(p) { const id = mastId(p); if (id) p.code = id; return id; }
 function nextNum(cid) { let m = 0; for (const p of poles) if (p.chantierId === cid && +p.num > m) m = +p.num; return m + 1; }
 function newPoleM(cid, st) { // code du candélabre = ID du mât (GAMME-TAILLE.VARIANTE-OPTION-N) : toutes les informations sont obligatoires à la création
-  const p = newPole(cid, ""); Object.assign(p, { gamme: st.gamme, taille: st.taille, variante: isSky(st.gamme) ? "1" : st.variante, option: st.option, sens: st.sens || "" }); applyMast(p); return p;
+  const p = newPole(cid, ""); Object.assign(p, { gamme: st.gamme, taille: st.taille, variante: isSky(st.gamme) ? "1" : st.variante, option: st.option, sens: st.sens || "", spec: st.spec || "" }); applyMast(p); return p;
 }
 function nextCode(cid, prefix = CONFIG.codePrefix) {
   let max = 0, width = 3;

@@ -333,6 +333,7 @@ function viewMap(c) {
     full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
     exit: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
     tag: '<path d="M3 12V4h8l9 9-8 8-9-9Z"/><circle cx="7.5" cy="8.5" r="1.2"/>',
+    dot: '<circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9" stroke-dasharray="3 2.5"/>',
     hatch: '<circle cx="12" cy="12" r="9"/><clipPath id="hc"><circle cx="12" cy="12" r="9"/></clipPath><g clip-path="url(#hc)" stroke-width="1.6"><path d="M-2 14 14-2M-2 20 20-2M0 26 26 0M6 26 26 6M12 26 26 12"/></g>',
   };
   const svg = (k) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${ICO[k]}</svg>`;
@@ -344,6 +345,10 @@ function viewMap(c) {
   });
   let idLab = false; try { idLab = localStorage.getItem("sc-idlab") === "1"; } catch {}
   const btnLab = cbtn("tag", "", () => { idLab = !idLab; try { localStorage.setItem("sc-idlab", idLab ? "1" : "0"); } catch {} labState(); draw(); });
+  let tagOn = true; try { tagOn = localStorage.getItem("sc-tags") !== "0"; } catch {}
+  const btnTag = cbtn("dot", "", () => { tagOn = !tagOn; try { localStorage.setItem("sc-tags", tagOn ? "1" : "0"); } catch {} tagState(); draw(); });
+  const tagState = () => { btnTag.classList.toggle("on", tagOn); btnTag.title = tagOn ? "Pastilles de couleur affichées (toucher pour masquer)" : "Afficher les pastilles de couleur"; };
+  tagState();
   const labState = () => { btnLab.classList.toggle("on", idLab); btnLab.title = idLab ? "ID produit affichés sur la carte (toucher pour masquer)" : "Afficher les ID produit (SMART-4.2-FD-1…) sur la carte"; };
   labState();
   const cluState = () => { btnClu.classList.toggle("on", clustersOn); btnClu.title = clustersOn ? "Grappes activées (toucher pour dégrouper)" : "Grappes désactivées (toucher pour regrouper)"; };
@@ -411,7 +416,7 @@ function viewMap(c) {
   const setBase = (k) => { curBase = k; for (const x of BASES) { if (x.k === k) x.layer.addTo(map); else if (map.hasLayer(x.layer)) map.removeLayer(x.layer); } try { localStorage.setItem("sc-map-base", k); } catch {} };
   const fillLay = () => { layMenu.replaceChildren(...BASES.map((x) => el("button", { type: "button", class: x.k === curBase ? "on" : "", onclick: () => { setBase(x.k); layMenu.hidden = true; } }, (x.k === curBase ? "● " : "○ ") + x.label))); };
   const MapCtl = L.Control.extend({ options: { position: "topright" }, onAdd() {
-    const box = el("div", { class: "leaflet-bar layerctl" }, btnLay, btnFilt, btnSel, btnClu, btnLab, btnFull, layMenu, filtBox);
+    const box = el("div", { class: "leaflet-bar layerctl" }, btnLay, btnFilt, btnSel, btnClu, btnLab, btnTag, btnFull, layMenu, filtBox);
     L.DomEvent.disableClickPropagation(box); L.DomEvent.disableScrollPropagation(box);
     map.on("click", () => { layMenu.hidden = true; filtBox.hidden = true; });
     return box;
@@ -454,7 +459,7 @@ function viewMap(c) {
     for (const p of wp) {
       const pr = progress(c, p), m = p.code.match(/(\d+)$/), short = m ? m[1].slice(-3) : p.code.slice(0, 3), nres = openReserves(reservesOfPole(p.id)).length, sel = p.id === selId;
       const mv0 = sel && moving, ll = mv0 && movePos ? [movePos.lat, movePos.lng] : [+p.lat, +p.lng];
-      const mk = L.marker(ll, { draggable: !!mv0, zIndexOffset: sel ? 1000 : 0, icon: L.divIcon({ className: "", html: `<div class="pin s${pr.status}${p.gw ? " hasgw" : ""}${picked.has(p.id) ? " chk" : ""}${nres ? " hasres" : ""}${sel ? " sel" : ""}">${short}${p.gw ? `<span class="gwbadge">${GW_SVG}</span>` : ""}${idLab ? `<span class="idlab">${p.code}</span>` : ""}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
+      const mk = L.marker(ll, { draggable: !!mv0, zIndexOffset: sel ? 1000 : 0, icon: L.divIcon({ className: "", html: `<div class="pin s${pr.status}${p.gw ? " hasgw" : ""}${picked.has(p.id) ? " chk" : ""}${nres ? " hasres" : ""}${sel ? " sel" : ""}">${short}${p.gw ? `<span class="gwbadge">${GW_SVG}</span>` : ""}${idLab ? `<span class="idlab">${p.code}</span>` : ""}${tagOn ? tagRing(c, p) : ""}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) })
       mk.addTo(sel || mv0 || !clustersOn ? layer : cluster).bindTooltip(`${p.gw ? `<span class="gwico">${gwSvg(14, false)}</span>` : ""}${p.code}${p.agl ? " · " + p.agl : ""}${p.gwId ? " · GW " + p.gwId : ""}${p.modele ? " · " + p.modele : ""} — ${pr.pct} %${nres ? " · ⚠️ " + nres + " réserve(s)" : ""}`).on("click", () => { if (selMode) return togglePick(p.id); if (!adding && !moving) select(p.id); });
       if (mv0) mk.on("dragend", () => { movePos = mk.getLatLng(); });
       pts.push([+p.lat, +p.lng]);
@@ -548,10 +553,19 @@ function viewMap(c) {
 }
 
 /* ---- Identification des mâts (gamme / taille / variante / option) ---- */
+const tagRing = (c, p) => { // anneau de pastilles autour du point
+  const cols = (p.tags || []).map((i) => ((c.tags || []).find((t) => t.id === i) || {}).color).filter(Boolean);
+  if (!cols.length) return "";
+  const n = cols.length, g = cols.map((col, i) => `${col} ${i * 360 / n}deg ${(i + 1) * 360 / n}deg`).join(",");
+  return `<span class="tagring" style="background:conic-gradient(${g})"></span>`;
+};
 function identFields(c, st, onChange, editable = true) {
   const box = el("div", { class: "grid" });
   const draw = () => {
-    box.replaceChildren(); const o = mastOpts(c);
+    box.replaceChildren(); fields();
+    if (st.gamme) box.append(el("label", {}, "Spécificité dans l’ID (facultatif)", el("input", { value: st.spec || "", placeholder: "ex. ARCEAU, GEN3…", disabled: !editable, oninput: (e) => { st.spec = e.target.value.trim(); onChange && onChange(st); } })));
+  };
+  const fields = () => { const o = mastOpts(c);
     const sel = (label, value, list, set, other) => {
       const s = el("select", { disabled: !editable }, el("option", { value: "" }, "—"), ...list.map(([v, t]) => el("option", { value: v, selected: v === value }, t || v)), ...(other && editable ? [el("option", { value: "__new" }, "＋ Autre valeur…")] : []));
       s.value = value || "";
@@ -570,7 +584,7 @@ function identFields(c, st, onChange, editable = true) {
     if (isNow(st.gamme)) { box.append(sel("Modèle Now", st.taille, o.now.map((v) => [v]), (v) => { st.taille = v; }, "now")); return; }
     box.append(sel("Taille", st.taille, o.tailles.map((v) => [v]), (v) => { st.taille = v; }, "tailles"));
     if (isSky(st.gamme)) {
-      box.append(sel("Produit (.1 SC)", st.option, MAST.sky.map((v) => [v, v.replace("-", " ")]), (v) => { st.option = v; if (!skyHelia(v)) st.sens = ""; }));
+      box.append(sel("Produit", st.option, MAST.sky.map((v) => [v, v.replace("-", " ")]), (v) => { st.option = v; if (!skyHelia(v)) st.sens = ""; }));
       if (skyHelia(st.option)) box.append(sel("Sens", st.sens, [["UP", "UP"], ["DOWN", "DOWN"]], (v) => { st.sens = v; }));
       return;
     }
@@ -595,6 +609,8 @@ function identCard(c, p, host) {
   upd();
   return el("div", { class: "card" }, el("h2", {}, "🏷️ Identification du mât"), identFields(c, p, save, editable),
     el("div", { class: "grid", style: "margin-top:8px" }, el("label", {}, "N° dans le chantier", numIn)), prev,
+    (c.tags || []).length ? el("div", { style: "margin-top:8px" }, el("div", { class: "hint" }, "Pastilles"), el("div", { class: "btns" }, ...c.tags.map((t) => { const on = (p.tags || []).includes(t.id);
+      return el("button", { type: "button", disabled: !editable, style: `flex:none;border:2px solid ${t.color};${on ? `background:${t.color};color:#fff` : ""}`, onclick: async () => { p.tags = on ? p.tags.filter((i) => i !== t.id) : [...(p.tags || []), t.id]; await savePole(p); if (host) refreshView(); else rerender(); } }, t.label || "(sans nom)"); }))) : null,
     editable ? null : el("p", { class: "hint" }, "Modifiable par un administrateur du chantier."));
 }
 function mastCreateDialog(c, title, onOk, withCount = false) { // demande tout le type du mât (obligatoire) avant de créer le ou les points
@@ -708,6 +724,21 @@ function viewInfos(c) {
       field("Nom de l’opération", "nom", "text", { placeholder: "ex. Opération 2026 – Pont-du-Casse" }), field("Code affaire du projet", "codeAffaire", "text", { placeholder: "ex. FR-ET1-260001047" }), field("Client", "client"), field("Commune", "commune"),
       field("Installateur / entreprise titulaire", "poseur"), field("Début prévisionnel", "debut", "date"), field("Fin prévisionnelle", "fin", "date"),
       field("Nombre de candélabres à installer", "prevu", "number", { min: 0, inputmode: "numeric" }))));
+
+  /* Pastilles de couleur : repères propres à ce chantier (ex. vert = arceau de sécurité) */
+  if (canAdmin(c)) {
+    const tagBox = el("div", { class: "card" });
+    const drawTags = () => {
+      c.tags = c.tags || [];
+      tagBox.replaceChildren(el("h2", {}, "🟢 Pastilles de couleur"), el("p", { class: "hint" }, "Repères spécifiques à ce chantier (ex. arceau de sécurité, lentille GEN3…). Chaque candélabre peut en recevoir une ou plusieurs ; elles s’affichent autour du point sur la carte (bouton pastilles pour les masquer)."),
+        ...c.tags.map((t) => el("div", { class: "btns", style: "align-items:center;margin:4px 0" },
+          el("input", { type: "color", value: t.color, style: "width:44px;height:36px;padding:2px;flex:none", onchange: async (e) => { t.color = e.target.value; await saveChantier(c); } }),
+          el("input", { value: t.label, placeholder: "Signification", oninput: async (e) => { t.label = e.target.value; await saveChantier(c); } }),
+          el("button", { type: "button", class: "danger", style: "flex:none", onclick: async () => { if (!confirm(`Supprimer la pastille « ${t.label || "sans nom"} » ?`)) return; c.tags = c.tags.filter((x) => x !== t); for (const p of poles) if (p.chantierId === c.id && (p.tags || []).includes(t.id)) { p.tags = p.tags.filter((i) => i !== t.id); await savePole(p); } await saveChantier(c); drawTags(); } }, "✕"))),
+        el("div", { class: "btns" }, el("button", { type: "button", onclick: async () => { const pal = ["#2e9e44", "#e53935", "#1e88e5", "#8e24aa", "#fdd835", "#00acc1"]; c.tags.push({ id: uid(), color: pal[c.tags.length % pal.length], label: "" }); await saveChantier(c); drawTags(); } }, "＋ Ajouter une pastille")));
+    };
+    drawTags(); app.append(tagBox);
+  }
 
   /* Logo du client : repris dans tous les rapports (dossier photo, plan) */
   const logoBox = el("div", { class: "card" });
@@ -971,7 +1002,7 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
   /* Caractéristiques : modèle + champs issus de l'import */
   const defs = fieldDefs(c);
   app.append(el("div", { class: "card" }, el("h2", {}, "Caractéristiques"), el("div", { class: "grid" },
-    ...defs.map((f) => el("label", {}, f.label, el("input", { value: fieldVal(p, f.key), placeholder: f.key === "modele" ? "ex. Fonroche Sirius 40W" : "", onchange: async (e) => {
+    ...defs.map((f) => el("label", {}, f.label, el("input", { disabled: !canAdmin(c), value: fieldVal(p, f.key), placeholder: f.key === "modele" ? "ex. Fonroche Sirius 40W" : "", onchange: async (e) => {
       const v = e.target.value.trim(); if (f.key === "modele") p.modele = v; else { p.extra = p.extra || {}; p.extra[f.key] = v; } await savePole(p);
     } }))))));
 

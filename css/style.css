@@ -315,3 +315,5 @@ body.gate #login{z-index:85}
 .urow .uinfo{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
 .urow .upills .badge{white-space:nowrap}
 .ugroup .urow{padding-left:0}
+
+.pin .tagring{position:absolute;inset:-8px;border-radius:50%;-webkit-mask:radial-gradient(circle,transparent 55%,#000 57%);mask:radial-gradient(circle,transparent 55%,#000 57%);pointer-events:none}
