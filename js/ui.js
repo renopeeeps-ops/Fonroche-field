@@ -288,6 +288,7 @@ function viewMap(c) {
     el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => exportJson(c, new Set(picked)) }, "{ } JSON"),
     el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => exportPlan(c, new Set(picked)) }, "🗺 Plan PDF"),
     canAdmin(c) ? el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => identDialog(c, [...picked], () => { updSel(); draw(); }) }, "🏷️ Type") : null,
+    canAdmin(c) ? el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => tagsDialog(c, [...picked], () => { updSel(); draw(); }) }, "🟢 Pastilles") : null,
     Auth.on && canAdmin(c) ? el("button", { type: "button", class: "small primary", disabled: !picked.size, onclick: () => assignDialog(c, [...picked], () => { updSel(); draw(); }) }, "👷 Affecter") : null,
     el("button", { type: "button", class: "small", onclick: () => setSelMode(false) }, "✕ Terminer"));
   const togglePick = (id) => { if (picked.has(id)) picked.delete(id); else picked.add(id); updSel(); draw(); };
@@ -333,6 +334,7 @@ function viewMap(c) {
     full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
     exit: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
     tag: '<path d="M3 12V4h8l9 9-8 8-9-9Z"/><circle cx="7.5" cy="8.5" r="1.2"/>',
+    pal: '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><circle cx="12" cy="16" r="3"/>',
     dot: '<circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9" stroke-dasharray="3 2.5"/>',
     hatch: '<circle cx="12" cy="12" r="9"/><clipPath id="hc"><circle cx="12" cy="12" r="9"/></clipPath><g clip-path="url(#hc)" stroke-width="1.6"><path d="M-2 14 14-2M-2 20 20-2M0 26 26 0M6 26 26 6M12 26 26 12"/></g>',
   };
@@ -347,6 +349,7 @@ function viewMap(c) {
   const btnLab = cbtn("tag", "", () => { idLab = !idLab; try { localStorage.setItem("sc-idlab", idLab ? "1" : "0"); } catch {} labState(); draw(); });
   let tagOn = true; try { tagOn = localStorage.getItem("sc-tags") !== "0"; } catch {}
   const btnTag = cbtn("dot", "", () => { tagOn = !tagOn; try { localStorage.setItem("sc-tags", tagOn ? "1" : "0"); } catch {} tagState(); draw(); });
+  const btnTagMg = canAdmin(c) ? cbtn("pal", "Créer / gérer les pastilles de couleur", () => tagsDialog(c, [], () => draw())) : null;
   const tagState = () => { btnTag.classList.toggle("on", tagOn); btnTag.title = tagOn ? "Pastilles de couleur affichées (toucher pour masquer)" : "Afficher les pastilles de couleur"; };
   tagState();
   const labState = () => { btnLab.classList.toggle("on", idLab); btnLab.title = idLab ? "ID produit affichés sur la carte (toucher pour masquer)" : "Afficher les ID produit (SMART-4.2-FD-1…) sur la carte"; };
@@ -416,7 +419,7 @@ function viewMap(c) {
   const setBase = (k) => { curBase = k; for (const x of BASES) { if (x.k === k) x.layer.addTo(map); else if (map.hasLayer(x.layer)) map.removeLayer(x.layer); } try { localStorage.setItem("sc-map-base", k); } catch {} };
   const fillLay = () => { layMenu.replaceChildren(...BASES.map((x) => el("button", { type: "button", class: x.k === curBase ? "on" : "", onclick: () => { setBase(x.k); layMenu.hidden = true; } }, (x.k === curBase ? "● " : "○ ") + x.label))); };
   const MapCtl = L.Control.extend({ options: { position: "topright" }, onAdd() {
-    const box = el("div", { class: "leaflet-bar layerctl" }, btnLay, btnFilt, btnSel, btnClu, btnLab, btnTag, btnFull, layMenu, filtBox);
+    const box = el("div", { class: "leaflet-bar layerctl" }, btnLay, btnFilt, btnSel, btnClu, btnLab, btnTag, ...(btnTagMg ? [btnTagMg] : []), btnFull, layMenu, filtBox);
     L.DomEvent.disableClickPropagation(box); L.DomEvent.disableScrollPropagation(box);
     map.on("click", () => { layMenu.hidden = true; filtBox.hidden = true; });
     return box;
@@ -624,6 +627,26 @@ function mastCreateDialog(c, title, onOk, withCount = false) { // demande tout l
       ov.remove(); await onOk(st, Math.min(500, Math.max(1, parseInt(cnt.value) || 1)));
     } }, "Créer"), el("button", { type: "button", onclick: () => ov.remove() }, "Annuler"))));
   document.body.append(ov); upd();
+}
+function tagsDialog(c, ids, done) { // créer / modifier les pastilles du chantier et les appliquer à une sélection
+  c.tags = c.tags || [];
+  const ov = el("div", { class: "modal-ov" }), box = el("div", { class: "modal" }); ov.append(box);
+  const apply = async (t, add) => {
+    for (const id of ids) { const p = poleById(id); if (!p) continue; const s = new Set(p.tags || []); add ? s.add(t.id) : s.delete(t.id); p.tags = [...s]; await savePole(p); }
+    toast(`${add ? "Pastille ajoutée à" : "Pastille retirée de"} ${ids.length} candélabre(s)`); done && done();
+  };
+  const draw = () => {
+    box.replaceChildren(el("h2", {}, "🟢 Pastilles de couleur"),
+      el("p", { class: "hint" }, ids.length ? `Appliquer à la sélection (${ids.length} candélabre(s)) avec ＋ / −.` : "Crée les pastilles de ce chantier. Pour les poser sur des candélabres : sélection au lasso, puis « Pastilles »."),
+      ...c.tags.map((t) => el("div", { class: "btns", style: "align-items:center;margin:4px 0;flex-wrap:nowrap" },
+        el("input", { type: "color", value: t.color, style: "width:44px;height:36px;padding:2px;flex:none", onchange: async (e) => { t.color = e.target.value; await saveChantier(c); done && done(); } }),
+        el("input", { value: t.label, placeholder: "Signification", oninput: async (e) => { t.label = e.target.value; await saveChantier(c); } }),
+        ids.length ? el("button", { type: "button", class: "small primary", style: "flex:none", title: "Ajouter à la sélection", onclick: () => apply(t, true) }, "＋") : null,
+        ids.length ? el("button", { type: "button", class: "small", style: "flex:none", title: "Retirer de la sélection", onclick: () => apply(t, false) }, "−") : null,
+        el("button", { type: "button", class: "small danger", style: "flex:none", onclick: async () => { if (!confirm(`Supprimer la pastille « ${t.label || "sans nom"} » de tout le chantier ?`)) return; c.tags = c.tags.filter((x) => x !== t); for (const p of poles) if (p.chantierId === c.id && (p.tags || []).includes(t.id)) { p.tags = p.tags.filter((i) => i !== t.id); await savePole(p); } await saveChantier(c); draw(); done && done(); } }, "✕"))),
+      el("div", { class: "btns" }, el("button", { type: "button", onclick: async () => { const pal = ["#2e9e44", "#e53935", "#1e88e5", "#8e24aa", "#fdd835", "#00acc1"]; c.tags.push({ id: uid(), color: pal[c.tags.length % pal.length], label: "" }); await saveChantier(c); draw(); } }, "＋ Nouvelle pastille"), el("button", { type: "button", class: "primary", onclick: () => ov.remove() }, "Fermer")));
+  };
+  draw(); document.body.append(ov);
 }
 function identDialog(c, ids, done) { // définir le type de plusieurs mâts d'un coup
   const st = { gamme: "", taille: "", variante: "", option: "", sens: "" };
