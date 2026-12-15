@@ -77,7 +77,11 @@ const Sync = (() => {
   /* ---------- Réception depuis Firestore ---------- */
   async function upsertLocal(name, d) {
     const K = KIND[name], list = K.list(), i = list.findIndex((x) => x.id === d.id);
-    if (i >= 0 && (list[i].updated || 0) >= (d.updated || 0)) return false; // on a déjà aussi récent
+    if (i >= 0 && (list[i].updated || 0) >= (d.updated || 0)) { // copie locale plus récente : un non-admin reprend quand même les pastilles (qu'il ne peut pas modifier)
+      const ch = chantierById(name === "chantiers" ? d.id : d.chantierId);
+      if ((name === "chantiers" || name === "poles") && ch && !canAdmin(ch) && JSON.stringify(list[i].tags || []) !== JSON.stringify(d.tags || [])) { list[i].tags = d.tags || []; await DB.put(K.store, list[i]); return true; }
+      return false; // on a déjà aussi récent
+    }
     let obj = d;
     if (i >= 0) { obj = list[i]; for (const k of Object.keys(obj)) delete obj[k]; Object.assign(obj, d); } // même objet : les écrans ouverts le gardent
     else list.push(d);
