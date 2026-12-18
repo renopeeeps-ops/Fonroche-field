@@ -226,7 +226,7 @@ function viewReserve(r, host = null) {
   /* Photos : constat, puis une série de photos de correction par tour (n°1, n°2…) */
   const photoCard = (phase, title, round) => {
     const ms = metasOfReserve(r.id, phase).filter((m) => phase !== "correction" || (m.round || 1) === round);
-    const locked = phase === "correction" && round !== cyc, canAdd = adm ? !locked : phase === "constat" ? !ms.length : (r.statut === "ouverte" && !locked);
+    const locked = phase === "correction" && round !== cyc, canAdd = !canWork(c) ? false : adm ? !locked : phase === "constat" ? !ms.length : (r.statut === "ouverte" && !locked);
     const cam = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; addReservePhotos(r, c, phase, f); } });
     const gal = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: (e) => { const f = [...e.target.files]; e.target.value = ""; addReservePhotos(r, c, phase, f); } });
     return el("div", { class: "card" }, el("h2", {}, title),
@@ -247,10 +247,11 @@ function viewReserve(r, host = null) {
   let note = "";
   if (adm) {
     if (r.statut === "ouverte") acts.append(el("button", { class: "primary", type: "button", onclick: markDone }, "🔧 Marquer comme traitée"), el("button", { type: "button", onclick: validate }, "✅ Valider et clôturer"));
-    else if (r.statut === "traitee") acts.append(el("button", { class: "primary", type: "button", onclick: validate }, "✅ Valider et clôturer"), el("button", { type: "button", onclick: reopen("Rouverte – correction insuffisante") }, "↩️ Rouvrir"));
+    else if (r.statut === "traitee") acts.append(el("button", { class: "primary", type: "button", onclick: validate }, "✅ Valider et clôturer"), el("button", { type: "button", onclick: reopen("Rouverte – correction insuffisante") }, "↩️ Refuser et rouvrir"));
     else acts.append(el("button", { type: "button", onclick: reopen("Rouverte") }, "↩️ Rouvrir la réserve"));
-    note = "L’installateur ajoute sa photo de correction et marque la réserve comme traitée ; l’administrateur la valide ou la rouvre (un nouveau tour de correction s’ouvre alors).";
-  } else if (r.statut === "ouverte") { acts.append(el("button", { class: "primary", type: "button", onclick: markDone }, "🔧 Marquer comme traitée")); note = `Ajoute ta photo de correction n°${cyc} ci-dessus, puis marque la réserve comme traitée.`; }
+    note = "L’installateur ajoute sa photo de correction et marque la réserve comme traitée ; l’administrateur la valide ou la refuse (la réserve est rouverte et un nouveau tour de correction commence).";
+  } else if (r.statut === "ouverte" && canWork(c)) { acts.append(el("button", { class: "primary", type: "button", onclick: markDone }, "🔧 Marquer comme traitée")); note = `Ajoute ta photo de correction n°${cyc} ci-dessus, puis marque la réserve comme traitée.`; }
+  else if (!canWork(c)) note = "Consultation seule (rôle client).";
   else if (r.statut === "traitee") note = "⏳ En cours de traitement par la maîtrise d’ouvrage.";
   else note = "✅ Réserve validée.";
   app.append(el("div", { class: "card" }, el("h2", {}, "Suivi"), acts.children.length ? acts : null, el("p", { class: "hint" }, note)));

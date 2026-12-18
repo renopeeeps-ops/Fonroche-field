@@ -46,7 +46,7 @@ const Sync = (() => {
     if (!Auth.on || Auth.isSuper) return true;
     const r = roleOf(chantierById(coll === "chantiers" ? obj.id : obj.chantierId));
     if (coll === "chantiers") return r === "admin" || r === "poseur"; // l'installateur enregistre les dates de chantier
-    return !!r;
+    return !!r && r !== "client";
   }
   function push(coll, obj) { if (ok() && obj && obj.id && canWrite(coll, obj)) track(db.collection(coll).doc(obj.id).set(clean(obj), { merge: true })); }
   function remove(coll, id) { if (ok() && id) track(db.collection(coll).doc(id).delete()); }

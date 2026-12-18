@@ -103,7 +103,7 @@ function chantierWizard() {
       const rows = [el("h3", { style: "margin:8px 0 4px" }, "🏢 Entreprises (tous leurs comptes ont accès)"), ...companies.map((k) => el("label", { class: "check" }, el("input", { type: "checkbox", checked: team.co.has(k.id), onchange: (e) => { e.target.checked ? team.co.add(k.id) : team.co.delete(k.id); } }), `${k.nom} (${accountsOfCompany(k.id).length} compte(s))`)),
         companies.length ? null : el("p", { class: "hint" }, "Aucune entreprise : crée-les dans 👥 Utilisateurs."),
         el("h3", { style: "margin:12px 0 4px" }, "👤 Personnes"), ...users.filter((u) => u.role !== "super" && u.id !== Auth.uid).map((u) => {
-          const sel = el("select", {}, el("option", { value: "poseur" }, "Installateur"), ...(Auth.canCreate ? [el("option", { value: "admin" }, "Administrateur")] : []));
+          const sel = el("select", {}, el("option", { value: "poseur" }, "Installateur"), el("option", { value: "client" }, "Client (lecture seule)"), ...(Auth.canCreate ? [el("option", { value: "admin" }, "Administrateur")] : []));
           sel.value = team.us.get(u.id) || "poseur"; sel.onchange = () => { if (team.us.has(u.id)) team.us.set(u.id, sel.value); };
           return el("div", { class: "row" }, el("label", { class: "check", style: "flex:1" }, el("input", { type: "checkbox", checked: team.us.has(u.id), onchange: (e) => { e.target.checked ? team.us.set(u.id, sel.value) : team.us.delete(u.id); } }), (u.nom || u.email) + (u.company ? " · " + companyName(u.company) : "")), sel);
         })];
@@ -188,6 +188,7 @@ function viewChantier(c, tab) {
   const app = $("#app");
   app.append(el("nav", { class: "tabs" },
     ...[["map", "🗺️ Carte"], ["list", "📋 Liste"], ["reserves", "⚠️ Réserves" + (nOpen ? ` (${nOpen})` : "")], ...(canAdmin(c) ? [["infos", "⚙️ Chantier"]] : [])].map(([k, l]) => el("a", { href: `#/c/${c.id}/${k}`, class: tab === k ? "on" : "" }, l))));
+  setTimeout(() => moveAlerts(c), 400);
   if (tab === "reserves") return viewReserves(c);
   if (tab === "list") return viewList(c);
   if (tab === "infos" && canAdmin(c)) return viewInfos(c);
@@ -217,9 +218,9 @@ function poleMatches(c, p, f, pr) {
   pr = pr || progress(c, p);
   if (f.status !== "all" && pr.status !== +f.status) return false;
   const q = f.q.trim().toLowerCase();
-  if (q && !(p.code + " " + p.agl + " " + (p.gwId || "") + " " + fieldDefs(c).map((d) => fieldVal(p, d.key)).join(" ")).toLowerCase().includes(q)) return false;
+  if (q && !(p.code + " " + p.agl + " " + (p.agl2 || "") + " " + (p.gwId || "") + " " + fieldDefs(c).map((d) => fieldVal(p, d.key)).join(" ")).toLowerCase().includes(q)) return false;
   for (const [k, v] of Object.entries(f.fields)) if (v && fieldVal(p, k) !== v) return false;
-  for (const st of allSteps(c)) { const v = f.steps[st.id]; if (v && (st.kind === "gw" && !p.gw || (v === "done") !== !!stepDone(p, st))) return false; }
+  for (const st of allSteps(c)) { const v = f.steps[st.id]; if (v && ((st.kind === "gw" && !p.gw) || (st.kind === "qr2" && !isVD(p)) || (v === "done") !== !!stepDone(p, st))) return false; }
   if (f.agl && (f.agl === "yes") !== !!p.agl) return false;
   if (f.who && (f.who === "none" ? (p.assign || []).length + (p.assignCo || []).length > 0 : f.who.startsWith("co:") ? !(p.assignCo || []).includes(f.who.slice(3)) : !(p.assign || []).includes(f.who))) return false;
   if (f.gw && (f.gw === "yes") !== !!p.gw) return false;
@@ -419,7 +420,7 @@ function viewMap(c) {
   const setBase = (k) => { curBase = k; for (const x of BASES) { if (x.k === k) x.layer.addTo(map); else if (map.hasLayer(x.layer)) map.removeLayer(x.layer); } try { localStorage.setItem("sc-map-base", k); } catch {} };
   const fillLay = () => { layMenu.replaceChildren(...BASES.map((x) => el("button", { type: "button", class: x.k === curBase ? "on" : "", onclick: () => { setBase(x.k); layMenu.hidden = true; } }, (x.k === curBase ? "● " : "○ ") + x.label))); };
   const MapCtl = L.Control.extend({ options: { position: "topright" }, onAdd() {
-    const box = el("div", { class: "leaflet-bar layerctl" }, btnLay, btnFilt, btnSel, btnClu, btnLab, btnTag, ...(btnTagMg ? [btnTagMg] : []), btnFull, layMenu, filtBox);
+    const box = el("div", { class: "leaflet-bar layerctl" }, btnLay, btnFilt, ...(canWork(c) ? [btnSel] : []), btnClu, btnLab, btnTag, ...(btnTagMg ? [btnTagMg] : []), btnFull, layMenu, filtBox);
     L.DomEvent.disableClickPropagation(box); L.DomEvent.disableScrollPropagation(box);
     map.on("click", () => { layMenu.hidden = true; filtBox.hidden = true; });
     return box;
@@ -501,7 +502,7 @@ function viewMap(c) {
     }
     const pr = progress(c, p);
     panel.replaceChildren(el("div", { class: "panelhead" }, el("b", {}, p.code), el("span", { class: `badge s${pr.status}` }, `${STATUS[pr.status]} · ${pr.pct} %`), el("span", { style: "flex:1" }),
-      canAdmin(c) ? el("button", { type: "button", class: "small", onclick: startMove }, "✋ Déplacer") : null,
+      canWork(c) ? el("button", { type: "button", class: "small", onclick: startMove }, "✋ Déplacer") : null,
       el("button", { type: "button", class: "small", onclick: () => go(`#/p/${p.id}`) }, "Ouvrir ↗"),
       el("button", { type: "button", class: "small", "aria-label": "Fermer la fiche", onclick: () => select(null) }, "✕")), bodyEl);
     await viewPole(p, bodyEl);
@@ -522,7 +523,13 @@ function viewMap(c) {
   }
   async function endMove(ok) {
     const p = selId && poleById(selId);
-    if (ok && p && movePos) { p.lat = +movePos.lat.toFixed(7); p.lng = +movePos.lng.toFixed(7); await savePole(p); toast(`📍 ${p.code} déplacé`); }
+    if (ok && p && movePos) {
+      const old = hasPos(p) ? { lat: +p.lat, lng: +p.lng } : null;
+      p.lat = +movePos.lat.toFixed(7); p.lng = +movePos.lng.toFixed(7);
+      if (canAdmin(c)) delete p.move; // l'admin déplace : plus rien à valider
+      else if (old) p.move = { from: p.move ? p.move.from : old, by: Auth.uid || "", byName: getAuteur() || "", date: nowIso() }; // l'installateur déplace : l'admin est prévenu
+      await savePole(p); toast(`📍 ${p.code} déplacé` + (!canAdmin(c) && old ? " — l’administrateur sera prévenu" : ""));
+    }
     moving = false; movePos = null; moveBanner.hidden = true; draw(); if (ok) renderPanel(true);
   }
 
@@ -682,7 +689,7 @@ function fieldFilter(c, redraw) { // « Filtrer par : [champ] [valeur] » d'apr�
 /* Dates réelles de chantier (début / fin) : saisies puis validées par l'installateur ; toute modification ultérieure exige un commentaire et reste dans l'historique */
 function datesCard(c) {
   const box = el("div", { class: "card" }); c.dates = c.dates || {}; c.dateHisto = c.dateHisto || {};
-  const can = roleOf(c) && Auth.on !== false;
+  const can = canWork(c) && Auth.on !== false;
   const log = (champ, ancien, nouveau, comment) => { c.dateHisto[uid()] = { champ, ancien, nouveau, comment, auteur: getAuteur() || "—", date: nowIso() }; };
   const draw = () => {
     box.replaceChildren(el("h2", {}, "📅 Dates du chantier"));
@@ -792,7 +799,7 @@ function viewInfos(c) {
         c.members[id] === "poseur" ? el("select", { title: "Candélabres visibles", onchange: async (e) => { c.restricted = c.restricted || {}; if (e.target.value === "own") c.restricted[id] = true; else delete c.restricted[id]; await saveChantier(c); toast("Accès modifié"); drawTeam(); } },
           el("option", { value: "all", selected: !isRestricted(c, id) }, "Voit tous les candélabres"), el("option", { value: "own", selected: isRestricted(c, id) }, "Voit seulement les siens")) : null,
         el("select", { onchange: async (e) => { await setMember(c, id, e.target.value); toast("Rôle modifié"); drawTeam(); } },
-          el("option", { value: "poseur", selected: c.members[id] === "poseur" }, "Installateur"), el("option", { value: "admin", selected: c.members[id] === "admin" }, "Administrateur du chantier")),
+          el("option", { value: "poseur", selected: c.members[id] === "poseur" }, "Installateur"), el("option", { value: "client", selected: c.members[id] === "client" }, "Client (lecture seule)"), el("option", { value: "admin", selected: c.members[id] === "admin" }, "Administrateur du chantier")),
         el("button", { type: "button", class: "small danger", onclick: async () => { if (!confirm(`Retirer ${userName(id)} du chantier ?`)) return; await setMember(c, id, ""); drawTeam(); } }, "Retirer")));
 
     }
@@ -810,7 +817,7 @@ function viewInfos(c) {
     else if (!companies.length) teamBox.append(el("p", { class: "hint" }, "Aucune entreprise : crée-les dans 👥 Utilisateurs."));
     const free = manageableUsers().filter((u) => !(c.members || {})[u.id] && u.role !== "super" && !(u.company && (c.companyIds || []).includes(u.company)));
     const sel = el("select", {}, el("option", { value: "" }, free.length ? "— choisir une personne —" : "(aucune autre personne : crée des comptes via 👥 Utilisateurs)"), ...free.map((u) => el("option", { value: u.id }, `${u.nom || u.email} (${u.email})`)));
-    const role = el("select", {}, el("option", { value: "poseur" }, "Installateur"), ...(Auth.canCreate ? [el("option", { value: "admin" }, "Administrateur du chantier")] : []));
+    const role = el("select", {}, el("option", { value: "poseur" }, "Installateur"), el("option", { value: "client" }, "Client (lecture seule)"), ...(Auth.canCreate ? [el("option", { value: "admin" }, "Administrateur du chantier")] : []));
     teamBox.append(el("div", { class: "grid", style: "margin-top:10px" }, el("label", {}, "Ajouter", sel), el("label", {}, "Rôle", role)),
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: async () => { if (!sel.value) return toast("Choisis une personne"); await setMember(c, sel.value, role.value); toast("Ajouté à l’équipe"); drawTeam(); } }, "＋ Ajouter à l’équipe")),
       el("p", { class: "hint" }, "Par défaut, tous les membres voient tous les candélabres et réserves. Pour limiter un installateur à certains points : choisis « Voit seulement les siens », puis affecte-lui ses candélabres (fiche du candélabre, ou sélection au lasso sur la carte › Affecter). L’installateur peut renseigner les photos et étapes mais ne peut ni créer de candélabre ni de réserve ; l’administrateur gère tout le chantier." + (Auth.isSuper ? "" : " Seul un super-administrateur peut nommer un administrateur de chantier.")));
@@ -931,7 +938,7 @@ function viewInfos(c) {
 
 /* =============================== CANDÉLABRE =============================== */
 /* Lit le n° AGL sur la photo (QR code, puis OCR du texte en secours) et l'inscrit dans la fiche. Retourne true si trouvé. */
-async function handleQr(p, c, src, set = () => {}) {
+async function handleQr(p, c, src, set = () => {}, key = "agl") {
   set("Lecture du QR code…");
   let raw = null, ex = { code: "" }, via = "";
   try { raw = await readQr(src, 7000, (t) => !!parseAgl(t, true).code); } catch (e) { console.warn("QR", e); }
@@ -944,8 +951,8 @@ async function handleQr(p, c, src, set = () => {}) {
     toast(raw ? `QR lu (« ${raw.slice(0, 40)} ») mais aucun n° AGL trouvé : saisis-le à la main` : "N° AGL non lu : reprends la photo plus près, bien à plat, ou saisis-le à la main", 6000);
     return false;
   }
-  const dup = polesOf(c.id).find((x) => x.id !== p.id && x.agl === ex.code);
-  p.agl = ex.code; p.aglSrc = via + (ex.status === "OK" || ex.status === "LU" ? "" : " – " + ex.status.toLowerCase()); await savePole(p);
+  const dup = polesOf(c.id).find((x) => x.id !== p.id && x[key] === ex.code);
+  p[key] = ex.code; p[key + "Src"] = via + (ex.status === "OK" || ex.status === "LU" ? "" : " – " + ex.status.toLowerCase()); await savePole(p);
   toast(dup ? `⚠️ N° ${ex.code} déjà attribué à ${dup.code}` : ex.status === "INCOMPLET" ? `⚠️ ${ex.code} lu partiellement : complète les « ? »` : `✅ ${via} : ${ex.code}`, 5500);
   return true;
 }
@@ -984,7 +991,7 @@ async function addPhotos(p, c, step, files) {
       if (!hasPos(p) && pos) { p.lat = pos.lat; p.lng = pos.lng; toast("📍 Position du candélabre prise sur la photo", 3000); }
       await savePole(p);
       await enqueuePhoto(c, p, ph);
-      if (step.kind === "qr") await handleQr(p, c, await loadImage(f).then(() => f, () => comp.blob), set); // photo d'origine (pleine résolution)
+      if (step.kind === "qr" || step.kind === "qr2") await handleQr(p, c, await loadImage(f).then(() => f, () => comp.blob), set, step.kind === "qr2" ? "agl2" : "agl"); // photo d'origine (pleine résolution)
       if (step.kind === "gw") await handleGw(p, c, await loadImage(f).then(() => f, () => comp.blob), set);
     }
   }, "Traitement de la photo…");
@@ -992,7 +999,24 @@ async function addPhotos(p, c, step, files) {
   autoFlush();
 }
 
-async function viewPole(p, host = null) { // host : élément où dessiner la fiche (panneau de la carte) ; sinon page entière
+async function viewPole(p, host = null) { await viewPole0(p, host); if (!canWork(chantierById(p.chantierId))) lockRO(host || $("#app")); }
+function moveAlerts(c) { // fenêtre admin : déplacements faits par les installateurs, à accepter ou annuler
+  if (!canAdmin(c) || document.querySelector(".movealert")) return;
+  const list = () => polesOf(c.id).filter((p) => p.move && p.move.from && hasPos(p));
+  if (!list().length) return;
+  const ov = el("div", { class: "modal-ov movealert" }), box = el("div", { class: "modal" }); ov.append(box);
+  const draw = () => {
+    const l = list(); if (!l.length) { ov.remove(); return; }
+    box.replaceChildren(el("h2", {}, `✋ ${l.length} candélabre(s) déplacé(s) par un installateur`),
+      ...l.map((p) => { const d = Math.round(distM(p.move.from, { lat: +p.lat, lng: +p.lng }));
+        return el("div", { class: "card" }, el("b", {}, p.code), el("div", { class: "hint" }, `Déplacé d’environ ${d} m${p.move.byName ? " par " + p.move.byName : ""} le ${frDate(p.move.date)}`),
+          el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: async () => { delete p.move; await savePole(p); toast("Déplacement accepté"); mapRefresh && mapRefresh(); draw(); } }, "✅ Accepter"),
+            el("button", { type: "button", class: "small", onclick: async () => { p.lat = p.move.from.lat; p.lng = p.move.from.lng; delete p.move; await savePole(p); toast("Ancienne position rétablie"); mapRefresh && mapRefresh(); draw(); } }, "↩️ Remettre l’ancienne position"))); }),
+      el("div", { class: "btns" }, el("button", { type: "button", onclick: () => ov.remove() }, "Plus tard")));
+  };
+  draw(); document.body.append(ov);
+}
+async function viewPole0(p, host = null) { // host : élément où dessiner la fiche (panneau de la carte) ; sinon page entière
   const c = chantierById(p.chantierId), app = host || $("#app");
   const pr = progress(c, p);
   if (!host) setHeader(p.code, `${c.nom || "Chantier"}${c.commune ? " · " + c.commune : ""}`, `#/c/${c.id}/${lastTab[c.id] || "list"}`);
@@ -1057,8 +1081,8 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
   /* Étapes */
   const stepsBox = el("div", { class: "steps" });
   stepsOf(c, p).forEach((st, i) => {
-    const s = stepState(p, st.id), done = stepDone(p, st), isGw = st.kind === "gw", hasCode = st.kind === "qr" || isGw;
-    const codeVal = isGw ? p.gwId : st.kind === "qr" ? p.agl : "", validFn = isGw ? gwValid : aglValid;
+    const s = stepState(p, st.id), done = stepDone(p, st), isGw = st.kind === "gw", isQ2 = st.kind === "qr2", hasCode = st.kind === "qr" || isQ2 || isGw;
+    const codeVal = isGw ? p.gwId : st.kind === "qr" ? p.agl : isQ2 ? p.agl2 : "", validFn = isGw ? gwValid : aglValid;
     const bad = hasCode && !!codeVal && !validFn(codeVal);   // numéro présent mais au mauvais format
     const goodManual = hasCode && !!codeVal && validFn(codeVal);
     const thumbs = el("div", { class: "photos" }, ...s.photoIds.map((id) => byId.get(id)).filter(Boolean).map((ph) =>
@@ -1068,7 +1092,7 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
         if (!s.photoIds.length && !(hasCode && validFn(codeVal || ""))) s.checked = false; // plus de photo : l'étape n'est plus réalisée
         await savePole(p); refreshView();
       }, canEditPhoto(ph) ? ph : null)));
-    const K = isGw ? { key: "gwId", srcKey: "gwSrc", label: "N° GW (EUI) lu sur le QR code", ph: "EUI… (rempli automatiquement après la photo du QR)", read: handleGw, dupMsg: "GW déjà attribuée à" }
+    const K = isQ2 ? { key: "agl2", srcKey: "agl2Src", label: "N° AGL n°2 lu sur le QR code", ph: "AGL… (rempli automatiquement après la photo du QR)", read: (pp, cc, b, set) => handleQr(pp, cc, b, set, "agl2"), dupMsg: "N° déjà attribué à" } : isGw ? { key: "gwId", srcKey: "gwSrc", label: "N° GW (EUI) lu sur le QR code", ph: "EUI… (rempli automatiquement après la photo du QR)", read: handleGw, dupMsg: "GW déjà attribuée à" }
       : { key: "agl", srcKey: "aglSrc", label: "N° AGL lu sur le QR code", ph: "AGL… (rempli automatiquement après la photo du QR)", read: handleQr, dupMsg: "N° déjà attribué à" };
     const srcEl = el("div", { class: "agl-src" });
     const showSrc = () => { // « source : QR code / OCR du texte / manuel » : se met à jour tout de suite
@@ -1076,7 +1100,7 @@ async function viewPole(p, host = null) { // host : élément où dessiner la fi
       srcEl.className = "agl-src" + (chk ? " check" : ""); srcEl.textContent = `source : ${sv}${chk ? " · à vérifier" : ""}`;
     };
     showSrc();
-    const aglBox = st.kind === "qr" || isGw ? el("div", { class: "qr-box" },
+    const aglBox = st.kind === "qr" || isQ2 || isGw ? el("div", { class: "qr-box" },
       el("label", {}, K.label, el("input", { class: "agl", value: p[K.key] || "", placeholder: K.ph, autocapitalize: "characters", onchange: async (e) => {
         p[K.key] = e.target.value.trim().toUpperCase(); e.target.value = p[K.key]; p[K.srcKey] = p[K.key] ? "manuel" : ""; showSrc();
         const dup = p[K.key] && polesOf(c.id).find((x) => x.id !== p.id && x[K.key] === p[K.key]); if (dup) toast(`⚠️ ${K.dupMsg} ${dup.code}`);
@@ -1160,8 +1184,8 @@ function viewUsers() {
   };
   /* Liste compacte : recherche, filtres, sélection multiple, fiche détaillée à la demande */
   const F = { q: "", co: "", role: "", ch: "", flag: "" }, sel = new Set(); let shown = 25;
-  const roleOfU = (u) => u.role === "super" ? "super" : chantiers.some((c) => c.members && c.members[u.id] === "admin") ? "admin" : "poseur";
-  const ROLE = { super: "Super-admin", admin: "Admin chantier", poseur: "Installateur" };
+  const roleOfU = (u) => u.role === "super" ? "super" : chantiers.some((c) => c.members && c.members[u.id] === "admin") ? "admin" : (chantiers.some((c) => c.members && c.members[u.id] === "client") && !chantiers.some((c) => c.members && c.members[u.id] === "poseur")) ? "client" : "poseur";
+  const ROLE = { super: "Super-admin", admin: "Admin chantier", poseur: "Installateur", client: "Client" };
   const chOf = (u) => chantiers.filter((c) => (c.members && c.members[u.id]) || (u.company && (c.companyIds || []).includes(u.company)));
   const flags = (u) => [...(u.role !== "super" && !chOf(u).length ? ["nochantier"] : []), ...(u.role !== "super" && !companyById(u.company) ? ["noco"] : []), ...(!u.lastLogin ? ["never"] : [])];
   const FLAGL = { nochantier: "sans chantier", noco: "sans entreprise", never: "jamais connecté" };
@@ -1187,7 +1211,7 @@ function viewUsers() {
     const rows = u.role === "super" ? [el("p", { class: "hint" }, "Accès à tous les chantiers.")] : myAdmin().map((c) => {
       const cur = (c.members && c.members[u.id]) || "", viaCo = !cur && u.company && (c.companyIds || []).includes(u.company);
       return el("label", {}, (c.nom || "Chantier sans nom") + (viaCo ? " (via l’entreprise)" : ""), el("select", { disabled: false, onchange: async (e) => { await setMember(c, u.id, e.target.value); toast("Rôle modifié"); draw(); } },
-        el("option", { value: "", selected: !cur }, viaCo ? "— via son entreprise —" : "— aucun accès —"), el("option", { value: "poseur", selected: cur === "poseur" }, "Installateur"),
+        el("option", { value: "", selected: !cur }, viaCo ? "— via son entreprise —" : "— aucun accès —"), el("option", { value: "poseur", selected: cur === "poseur" }, "Installateur"), el("option", { value: "client", selected: cur === "client" }, "Client (lecture seule)"),
         ...(true ? [el("option", { value: "admin", selected: cur === "admin" }, "Administrateur du chantier")] : (cur === "admin" ? [el("option", { value: "admin", selected: true }, "Administrateur du chantier")] : []))));
     });
     const ov = el("div", { class: "modal-ov" }, el("div", { class: "modal wiz" },
@@ -1209,7 +1233,7 @@ function viewUsers() {
     bulk.hidden = !sel.size; if (!sel.size) return;
     const targets = () => users.filter((u) => sel.has(u.id) && u.role !== "super");
     const coS = el("select", {}, el("option", { value: "" }, "— aucune —"), ...companies.map((k) => el("option", { value: k.id }, k.nom)));
-    const chS = el("select", {}, ...myAdmin().map((c) => el("option", { value: c.id }, c.nom || "Chantier sans nom"))), rS = el("select", {}, el("option", { value: "poseur" }, "Installateur"), ...(Auth.canCreate ? [el("option", { value: "admin" }, "Administrateur")] : []));
+    const chS = el("select", {}, ...myAdmin().map((c) => el("option", { value: c.id }, c.nom || "Chantier sans nom"))), rS = el("select", {}, el("option", { value: "poseur" }, "Installateur"), el("option", { value: "client" }, "Client (lecture seule)"), ...(Auth.canCreate ? [el("option", { value: "admin" }, "Administrateur")] : []));
     bulk.replaceChildren(el("b", {}, `${sel.size} sélectionné(s)`),
       el("div", { class: "row" }, el("span", { class: "hint" }, "Entreprise :"), coS, el("button", { type: "button", class: "small", onclick: async () => { for (const u of targets()) { u.company = coS.value; await Sync.saveUser(u); } toast("Entreprise appliquée"); draw(); } }, "Appliquer")),
       el("div", { class: "row" }, el("span", { class: "hint" }, "Chantier :"), chS, rS,
@@ -1246,7 +1270,7 @@ function viewUsers() {
     el("div", { class: "btns" }, el("button", { type: "button", class: "small", onclick: (e) => { view = view === "co" ? "list" : "co"; e.target.textContent = view === "co" ? "☰ Voir en liste" : "🏢 Grouper par entreprise"; draw(); } }, "🏢 Grouper par entreprise")),
     el("div", { class: "row wrap" },
       fsel("Entreprise", [["", "Toutes entreprises"], ["none", "Sans entreprise"], ...companies.map((k) => [k.id, k.nom])], "co"),
-      fsel("Rôle", [["", "Tous rôles"], ["super", "Super-admin"], ["admin", "Admin chantier"], ["poseur", "Installateur"]], "role"),
+      fsel("Rôle", [["", "Tous rôles"], ["super", "Super-admin"], ["admin", "Admin chantier"], ["poseur", "Installateur"], ["client", "Client"]], "role"),
       fsel("Chantier", [["", "Tous chantiers"], ...chantiers.map((c) => [c.id, c.nom || "Chantier sans nom"])], "ch"),
       fsel("État", [["", "Tous états"], ["nochantier", "Sans chantier"], ["noco", "Sans entreprise"], ["never", "Jamais connecté"]], "flag")), stats);
   const csvUsers = el("input", { type: "file", accept: ".csv,.txt,text/csv", hidden: true, onchange: async (e) => {

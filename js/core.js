@@ -182,6 +182,13 @@ function roleOf(c) { // "super" | "admin" | "poseur" (= installateur) | null
 }
 const viaCompany = (c) => !!(c && Auth.company && (c.companyIds || []).includes(Auth.company));
 const canAdmin = (c) => { const r = roleOf(c); return r === "super" || r === "admin"; };
+const canWork = (c) => { const r = roleOf(c); return r === "super" || r === "admin" || r === "poseur"; }; // le rôle « client » est en lecture seule
+function lockRO(root) { // lecture seule : champs désactivés, boutons d'action masqués
+  if (!root) return;
+  root.querySelectorAll("input,textarea,select").forEach((e) => { if (e.type !== "search") e.disabled = true; });
+  root.querySelectorAll(".btns, .photo .x").forEach((e) => { e.hidden = true; e.style.display = "none"; });
+}
+const distM = (a, b) => { const R = 6371000, r = Math.PI / 180, dLa = (b.lat - a.lat) * r, dLo = (b.lng - a.lng) * r, h = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
 /* Comptes que la personne connectée a le droit de voir / gérer : tous pour un super-admin, sinon ceux qu'elle a créés ou qui sont sur ses chantiers */
 function manageableUsers() { // admins de chantier et super-admins voient tous les comptes ; les installateurs aucun
   return Auth.canCreate ? users : [];
@@ -212,6 +219,7 @@ const isMine = (m) => m.uid ? m.uid === Auth.uid : (!!m.auteur && m.auteur === g
 function canEditPhoto(m) {
   const c = chantierById(m.chantierId); if (!c) return true;
   if (canAdmin(c)) return true;
+  if (!canWork(c)) return false;
   if (m.phase === "constat") return false;
   if (m.phase === "correction") {
     const r = reserves.find((x) => x.id === m.reserveId); if (!r) return false;
@@ -317,12 +325,17 @@ function nextCode(cid, prefix = CONFIG.codePrefix) {
 function stepState(p, id) { return (p.steps[id] = p.steps[id] || { checked: false, comment: "", photoIds: [], date: "", auteur: "" }); }
 /* Gateway (GW) : « étape » supplémentaire, présente seulement sur les candélabres où l'administrateur a prévu une GW ; elle compte dans l'avancement, placée juste après l'étape QR code (avant la Réception) */
 const GW_STEP = { id: "gw", label: "Gateway (GW)", hint: "Photo de l’étiquette de la gateway : son QR code (EUI) est lu automatiquement", photoRequired: true, kind: "gw" };
+/* Mât Smart .2 VD : deux QR codes (AGL n°1 et n°2), chacun avec sa photo */
+const isVD = (p) => !!p && (p.__all || (String(p.gamme).toLowerCase() === "smart" && String(p.variante) === "2" && String(p.option).toUpperCase() === "VD"));
+const QR2_STEP = { id: "qr2", label: "QR Code n°2 (VD)", hint: "Second QR code du mât VD : il est lu automatiquement", photoRequired: true, kind: "qr2" };
 const stepsOf = (c, p) => {
-  if (!(p && p.gw)) return c.etapes;
+  const gw = !!(p && p.gw), vd = isVD(p);
+  if (!gw && !vd) return c.etapes;
   let i = c.etapes.findIndex((s) => s.kind === "qr"); i = i >= 0 ? i + 1 : Math.max(0, c.etapes.length - 1);
-  return [...c.etapes.slice(0, i), GW_STEP, ...c.etapes.slice(i)];
+  const base = vd ? c.etapes.map((s) => s.kind === "qr" ? { ...s, label: s.label + " n°1" } : s) : c.etapes;
+  return [...base.slice(0, i), ...(vd ? [QR2_STEP] : []), ...(gw ? [GW_STEP] : []), ...base.slice(i)];
 };
-const allSteps = (c) => stepsOf(c, { gw: true }); // toutes les étapes possibles, GW comprise (filtres, exports)
+const allSteps = (c) => stepsOf(c, { gw: true, __all: true }); // toutes les étapes possibles, GW comprise (filtres, exports)
 function stepDone(p, st) {
   const s = p.steps[st.id];
   return !!s && (s.checked || s.photoIds.length > 0); // la case « réalisé » est cochée automatiquement dès qu'il y a une photo

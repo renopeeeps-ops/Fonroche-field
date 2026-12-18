@@ -11,13 +11,13 @@ const resSel = (c, ids) => reservesOf(c.id).filter((r) => !ids || (r.poleId && i
 const selTag = (ids) => (ids ? ` - sélection ${ids.size} points` : "");
 function buildCsv(c, ids) {
   const esc = (v) => { v = v == null ? "" : String(v); return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  const head = ["Chantier", "Commune", "Client", "Installateur", "Candélabre", "Gamme", "Taille / modèle", "Variante", "Option", "N° chantier", "N° AGL", "Source AGL", "Gateway prévue", "N° GW (EUI)", "Source GW", "Affecté à", ...fieldDefs(c).map((f) => f.label), "Latitude", "Longitude", "Avancement (%)", "Statut",
+  const head = ["Chantier", "Commune", "Client", "Installateur", "Candélabre", "Gamme", "Taille / modèle", "Variante", "Option", "N° chantier", "N° AGL", "Source AGL", "N° AGL 2 (VD)", "Gateway prévue", "N° GW (EUI)", "Source GW", "Affecté à", ...fieldDefs(c).map((f) => f.label), "Latitude", "Longitude", "Avancement (%)", "Statut",
     ...allSteps(c).flatMap((st) => [`${st.label} - date`, `${st.label} - photos`]), "Réserves ouvertes", "Réserves (total)", "Notes"];
   const rows = [head];
   for (const p of polesSel(c, ids).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true }))) {
     const pr = progress(c, p);
-    rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.gamme || "", p.taille || "", p.variante ? "." + p.variante : "", String(p.variante) === "1" && !isSky(p.gamme) ? "SC" : [p.option, p.sens].filter(Boolean).join(" "), p.num || "", p.agl, p.agl ? p.aglSrc || "" : "", p.gw ? "Oui" : "Non", p.gwId || "", p.gwId ? p.gwSrc || "" : "", (p.assign || []).map(userName).concat((p.assignCo || []).map((k) => companyName(k))).join(" + "), ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
-      ...allSteps(c).flatMap((st) => { if (st.kind === "gw" && !p.gw) return ["", ""]; const s = p.steps[st.id]; return [s && s.date ? frDate(s.date) : "", s ? s.photoIds.length : 0]; }),
+    rows.push([c.nom, c.commune, c.client, c.poseur, p.code, p.gamme || "", p.taille || "", p.variante ? "." + p.variante : "", String(p.variante) === "1" && !isSky(p.gamme) ? "SC" : [p.option, p.sens].filter(Boolean).join(" "), p.num || "", p.agl, p.agl ? p.aglSrc || "" : "", p.agl2 || "", p.gw ? "Oui" : "Non", p.gwId || "", p.gwId ? p.gwSrc || "" : "", (p.assign || []).map(userName).concat((p.assignCo || []).map((k) => companyName(k))).join(" + "), ...fieldDefs(c).map((f) => fieldVal(p, f.key)), p.lat, p.lng, pr.pct, STATUS[pr.status],
+      ...allSteps(c).flatMap((st) => { if ((st.kind === "gw" && !p.gw) || (st.kind === "qr2" && !isVD(p))) return ["", ""]; const s = p.steps[st.id]; return [s && s.date ? frDate(s.date) : "", s ? s.photoIds.length : 0]; }),
       reservesOfPole(p.id).filter(isOpenRes).length, reservesOfPole(p.id).length, p.notes]);
   }
   return "﻿" + rows.map((r) => r.map(esc).join(";")).join("\r\n");
@@ -64,7 +64,7 @@ function buildJson(c, ids) {
       dossier_drive: (c.drive && c.drive.folderUrl) || "" },
     candelabres: polesSel(c, ids).sort((a, b) => a.code.localeCompare(b.code, "fr", { numeric: true })).map((p) => {
       const pr = progress(c, p);
-      return { id: p.id, code: p.code, numero_agl: p.agl, source_agl: p.agl ? p.aglSrc || "" : "", gateway_prevue: !!p.gw, numero_gw: p.gwId || "", source_gw: p.gwId ? p.gwSrc || "" : "", modele: p.modele || "", champs: Object.fromEntries((c.champs || []).map((f) => [f.label, fieldVal(p, f.key)])), latitude: p.lat, longitude: p.lng, avancement_pct: pr.pct, statut: STATUS[pr.status], notes: p.notes,
+      return { id: p.id, code: p.code, numero_agl: p.agl, numero_agl_2: p.agl2 || "", source_agl: p.agl ? p.aglSrc || "" : "", gateway_prevue: !!p.gw, numero_gw: p.gwId || "", source_gw: p.gwId ? p.gwSrc || "" : "", modele: p.modele || "", champs: Object.fromEntries((c.champs || []).map((f) => [f.label, fieldVal(p, f.key)])), latitude: p.lat, longitude: p.lng, avancement_pct: pr.pct, statut: STATUS[pr.status], notes: p.notes,
         etapes: stepsOf(c, p).map((e) => { const s = p.steps[e.id]; return { etape: e.label, realisee: stepDone(p, e), date: s && s.date || "", auteur: s && s.auteur || "", commentaire: s && s.comment || "",
           photos: pmetas.filter((m) => m.poleId === p.id && m.stepId === e.id && !m.reserveId).sort(byDate).map(photo) }; }),
         reserves: reservesOfPole(p.id).map((r) => r.code) };
@@ -156,7 +156,7 @@ async function buildDossierPdf(c, setMsg, ids) {
     if (y > PH - M - 10) { doc.addPage(); y = M; thead(); }
     const pr = progress(c, p);
     doc.setFont("helvetica", "bold").setFontSize(9).setTextColor(...INK).text(p.code, M + 2, y + 4.2);
-    doc.setFont("helvetica", "normal").text(p.agl || "—", M + cols[0].w + 2, y + 4.2);
+    doc.setFont("helvetica", "normal").text((p.agl || "—") + (p.agl2 ? " / " + p.agl2 : ""), M + cols[0].w + 2, y + 4.2);
     doc.text(`${pr.D}/${pr.T} (${pr.pct} %)`, M + cols[0].w + cols[1].w + 2, y + 4.2);
     doc.setTextColor(...(pr.status === 2 ? [46, 158, 91] : pr.status === 1 ? ORANGE : GREY)).text(STATUS[pr.status], M + cols[0].w + cols[1].w + cols[2].w + 2, y + 4.2);
     doc.setTextColor(...GREY).setFontSize(8).text(p.lat !== "" && p.lng !== "" ? `${p.lat}, ${p.lng}` : "—", M + cols[0].w + cols[1].w + cols[2].w + cols[3].w + 2, y + 4.2);
@@ -176,7 +176,7 @@ async function buildDossierPdf(c, setMsg, ids) {
       doc.setFont("helvetica", "bold").setFontSize(16).setTextColor(...INK).text(p.code, M, y + 7);
       doc.setFontSize(10).setTextColor(...GREY).setFont("helvetica", "normal")
         .text(`${c.nom || ""}${c.commune ? " · " + c.commune : ""}`, M, y + 12.5);
-      if (p.agl) doc.setFont("courier", "bold").setFontSize(11).setTextColor(...INK).text(p.agl, PW - M, y + 7, { align: "right" });
+      if (p.agl) doc.setFont("courier", "bold").setFontSize(11).setTextColor(...INK).text(p.agl + (p.agl2 ? " / " + p.agl2 : ""), PW - M, y + 7, { align: "right" });
       doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(...GREY)
         .text(`${STATUS[pr.status]} – ${pr.D}/${pr.T} étapes${p.lat !== "" && p.lng !== "" ? " · " + p.lat + ", " + p.lng : ""}`, PW - M, y + 12.5, { align: "right" });
       y += 18;
