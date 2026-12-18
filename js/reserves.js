@@ -246,7 +246,7 @@ function viewReserve(r, host = null) {
   const validate = () => setStatut(r, "validee", "Validée – réserve levée");
   let note = "";
   if (adm) {
-    if (r.statut === "ouverte") acts.append(el("button", { class: "primary", type: "button", onclick: markDone }, "🔧 Marquer comme traitée"), el("button", { type: "button", onclick: validate }, "✅ Valider et clôturer"));
+    if (r.statut === "ouverte") acts.append(el("button", { class: "primary", type: "button", onclick: markDone }, "🔧 Marquer comme traitée"), el("button", { type: "button", onclick: validate }, "✅ Valider et clôturer"), hasCorr() ? el("button", { type: "button", onclick: reopen("Rouverte – correction insuffisante") }, "↩️ Refuser et rouvrir") : null);
     else if (r.statut === "traitee") acts.append(el("button", { class: "primary", type: "button", onclick: validate }, "✅ Valider et clôturer"), el("button", { type: "button", onclick: reopen("Rouverte – correction insuffisante") }, "↩️ Refuser et rouvrir"));
     else acts.append(el("button", { type: "button", onclick: reopen("Rouverte") }, "↩️ Rouvrir la réserve"));
     note = "L’installateur ajoute sa photo de correction et marque la réserve comme traitée ; l’administrateur la valide ou la refuse (la réserve est rouverte et un nouveau tour de correction commence).";

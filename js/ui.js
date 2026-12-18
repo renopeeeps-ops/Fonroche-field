@@ -188,7 +188,7 @@ function viewChantier(c, tab) {
   const app = $("#app");
   app.append(el("nav", { class: "tabs" },
     ...[["map", "🗺️ Carte"], ["list", "📋 Liste"], ["reserves", "⚠️ Réserves" + (nOpen ? ` (${nOpen})` : "")], ...(canAdmin(c) ? [["infos", "⚙️ Chantier"]] : [])].map(([k, l]) => el("a", { href: `#/c/${c.id}/${k}`, class: tab === k ? "on" : "" }, l))));
-  setTimeout(() => moveAlerts(c), 400);
+  setTimeout(() => { moveAlerts(c); datesPrompt(c); }, 400);
   if (tab === "reserves") return viewReserves(c);
   if (tab === "list") return viewList(c);
   if (tab === "infos" && canAdmin(c)) return viewInfos(c);
@@ -1000,6 +1000,25 @@ async function addPhotos(p, c, step, files) {
 }
 
 async function viewPole(p, host = null) { await viewPole0(p, host); if (!canWork(chantierById(p.chantierId))) lockRO(host || $("#app")); }
+function datesPrompt(c) { // l'installateur renseigne les dates réelles à l'ouverture du chantier
+  if (roleOf(c) !== "poseur" || document.querySelector(".datesprompt")) return;
+  c.dates = c.dates || {}; c.dateHisto = c.dateHisto || {};
+  const needDebut = !(c.dates.debut && c.dates.debut.ok), st = chantierStats(c), needFin = !needDebut && !(c.dates.fin && c.dates.fin.ok) && st.planned > 0 && st.done >= st.planned;
+  if (!needDebut && !needFin) return;
+  const key = "sc-dp-" + c.id + (needDebut ? "d" : "f"); try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key, "1"); } catch {}
+  const dI = el("input", { type: "date" }), fI = el("input", { type: "date" });
+  const ov = el("div", { class: "modal-ov datesprompt" }, el("div", { class: "modal" }, el("h2", {}, "📅 Dates du chantier"),
+    el("p", { class: "hint" }, needDebut ? "Renseigne la date de début de chantier (et celle de fin si tu la connais). Tu pourras les modifier plus tard, avec un commentaire, l’historique est conservé." : "Tous les candélabres sont terminés : renseigne la date de fin de chantier."),
+    needDebut ? el("label", {}, "Début de chantier", dI) : null, el("label", {}, "Fin de chantier" + (needDebut ? " (facultatif)" : ""), fI),
+    el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: async () => {
+      const who = askAuteur() || getAuteur() || "", set = async (k, label, v) => { c.dates[k] = { val: v, ok: true, by: who, at: nowIso() }; c.dateHisto[uid()] = { champ: label, ancien: "", nouveau: v, comment: "Date validée", auteur: who || "—", date: nowIso() }; };
+      if (needDebut && !dI.value) return toast("Choisis la date de début, ou « Plus tard »");
+      if (needDebut) await set("debut", "Début de chantier", dI.value);
+      if (fI.value) await set("fin", "Fin de chantier", fI.value);
+      await saveChantier(c); ov.remove(); toast("Dates enregistrées"); rerender();
+    } }, "✅ Valider"), el("button", { type: "button", onclick: () => ov.remove() }, "Plus tard"))));
+  document.body.append(ov);
+}
 function moveAlerts(c) { // fenêtre admin : déplacements faits par les installateurs, à accepter ou annuler
   if (!canAdmin(c) || document.querySelector(".movealert")) return;
   const list = () => polesOf(c.id).filter((p) => p.move && p.move.from && hasPos(p));
