@@ -76,11 +76,13 @@ function toast(msg, ms = 2800) {
   const t = $("#toast"); t.textContent = msg; t.classList.add("show");
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), ms);
 }
-async function withBusy(fn, label = "Patiente…") {
+async function withBusy(fn, label = "Patiente…", maxMs = 0) { // maxMs : garde-fou, la fenêtre « Patiente » ne reste jamais bloquée
   const set = (t) => { $("#busyTxt").textContent = t; };
   set(label); $("#busy").hidden = false;
   await new Promise((r) => setTimeout(r, 30));
-  try { return await fn(set); } finally { $("#busy").hidden = true; }
+  let done = false, wd = null;
+  if (maxMs) wd = setTimeout(() => { if (!done) { $("#busy").hidden = true; toast("⚠️ Le traitement est trop long : la photo est enregistrée, elle apparaîtra dès que possible", 7000); } }, maxMs);
+  try { return await fn(set); } finally { done = true; clearTimeout(wd); $("#busy").hidden = true; }
 }
 function download(blob, name) {
   const a = el("a", { href: URL.createObjectURL(blob), download: name });
@@ -367,7 +369,9 @@ function refreshMe() {
 
 /* ---------- GPS ---------- */
 function getPosQuick(timeout = 6000) { // pour horodater une photo, sans bloquer
-  return new Promise((res) => {
+  return new Promise((res0) => {
+    let fin = false; const res = (v) => { if (!fin) { fin = true; res0(v); } };
+    setTimeout(() => res(null), timeout + 1500); // certains téléphones n'appellent jamais le retour de la géolocalisation
     if (!navigator.geolocation) return res(null);
     navigator.geolocation.getCurrentPosition(
       (p) => res({ lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: Math.round(p.coords.accuracy) }),

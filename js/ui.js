@@ -994,7 +994,7 @@ async function addPhotos(p, c, step, files) {
       if (step.kind === "qr" || step.kind === "qr2") await handleQr(p, c, await loadImage(f).then(() => f, () => comp.blob), set, step.kind === "qr2" ? "agl2" : "agl"); // photo d'origine (pleine résolution)
       if (step.kind === "gw") await handleGw(p, c, await loadImage(f).then(() => f, () => comp.blob), set);
     }
-  }, "Traitement de la photo…");
+  }, "Traitement de la photo…", 45000);
   await refreshView();
   autoFlush();
 }
@@ -1273,6 +1273,14 @@ function viewUsers() {
       fsel("Rôle", [["", "Tous rôles"], ["super", "Super-admin"], ["admin", "Admin chantier"], ["poseur", "Installateur"], ["client", "Client"]], "role"),
       fsel("Chantier", [["", "Tous chantiers"], ...chantiers.map((c) => [c.id, c.nom || "Chantier sans nom"])], "ch"),
       fsel("État", [["", "Tous états"], ["nochantier", "Sans chantier"], ["noco", "Sans entreprise"], ["never", "Jamais connecté"]], "flag")), stats);
+  const nRole = el("select", {}, el("option", { value: "poseur" }, "Installateur"), el("option", { value: "client" }, "Client (lecture seule)"),
+    ...(Auth.canCreate ? [el("option", { value: "admin" }, "Admin de chantier")] : []), ...(Auth.isSuper ? [el("option", { value: "super" }, "Super-admin")] : []));
+  const nCh = el("select", {}, el("option", { value: "" }, "— aucun chantier pour l’instant —"), ...myAdmin().map((c) => el("option", { value: c.id }, c.nom || "Chantier sans nom")));
+  const syncRole = () => { nCh.parentElement.hidden = nRole.value === "super"; }; nRole.addEventListener("change", syncRole);
+  const applyRole = async (nid) => { // rôle choisi à la création : super-admin, ou rôle sur le chantier choisi
+    if (nRole.value === "super") { await Sync.saveUser({ id: nid, role: "super" }); return; }
+    const ch = chantierById(nCh.value); if (ch) await setMember(ch, nid, nRole.value);
+  };
   const csvUsers = el("input", { type: "file", accept: ".csv,.txt,text/csv", hidden: true, onchange: async (e) => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
     const { headers, rows } = parseCsv(decodeText(await f.arrayBuffer())), H = headers.map((h) => h.toLowerCase());
@@ -1288,7 +1296,7 @@ function viewUsers() {
         let co = x.co && companies.find((k) => k.nom.toLowerCase() === x.co.toLowerCase());
         try {
           if (x.co && !co) { co = { id: uid(), nom: x.co, createdBy: Auth.uid }; await Sync.saveCompany(co); }
-          const nid = await Sync.createUser(x.em, x.nom, pw); if (co) await Sync.saveUser({ id: nid, company: co.id }); out.push([x.em, x.nom, x.co, pw, "créé"]); ok++;
+          const nid = await Sync.createUser(x.em, x.nom, pw); if (co) await Sync.saveUser({ id: nid, company: co.id }); await applyRole(nid); out.push([x.em, x.nom, x.co, pw, "créé"]); ok++;
         } catch (err) { out.push([x.em, x.nom, x.co, "", /already/.test(err.code || "") ? "existe déjà" : "échec : " + (err.code || err.message)]); }
       }
     }, "Création des comptes…");
@@ -1296,20 +1304,20 @@ function viewUsers() {
     toast(`${ok} compte(s) créé(s) — le fichier des identifiants a été téléchargé`, 7000); drawCo(); draw();
   } });
   const make = el("details", { class: "card" }, el("summary", {}, el("b", {}, "＋ Créer un utilisateur")),
-    el("div", { class: "btns" }, el("button", { type: "button", onclick: () => csvUsers.click() }, "📥 Créer plusieurs comptes (CSV : e-mail ; nom ; entreprise)"), csvUsers),
+    el("div", { class: "btns" }, el("button", { type: "button", onclick: () => csvUsers.click() }, "📥 Créer plusieurs comptes (CSV : e-mail ; nom ; entreprise — rôle et chantier choisis ci-dessous)"), csvUsers),
 
-    el("div", { class: "grid" }, el("label", {}, "E-mail", email), el("label", {}, "Nom", nom), el("label", {}, "Mot de passe provisoire", pass), el("label", {}, "Entreprise", coSel)),
+    el("div", { class: "grid" }, el("label", {}, "E-mail", email), el("label", {}, "Nom", nom), el("label", {}, "Mot de passe provisoire", pass), el("label", {}, "Entreprise", coSel), el("label", {}, "Rôle", nRole), el("label", {}, "Sur le chantier", nCh)),
     el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: async (e) => {
       const em = email.value.trim(), pw = pass.value;
       if (!/^\S+@\S+\.\S+$/.test(em) || pw.length < 6) return toast("E-mail valide et mot de passe de 6 caractères minimum");
       e.target.disabled = true;
-      try { const nid = await Sync.createUser(em, nom.value.trim(), pw); if (coSel.value) await Sync.saveUser({ id: nid, company: coSel.value }); toast(`Compte créé. Transmets-lui : ${em} / ${pw}`, 9000); email.value = ""; nom.value = ""; draw(); }
+      try { const nid = await Sync.createUser(em, nom.value.trim(), pw); if (coSel.value) await Sync.saveUser({ id: nid, company: coSel.value }); await applyRole(nid); toast(`Compte créé. Transmets-lui : ${em} / ${pw}`, 9000); email.value = ""; nom.value = ""; draw(); }
       catch (err) { toast("⚠️ " + (/already/.test(err.code) ? "Cette adresse a déjà un compte" : /weak/.test(err.code) ? "Mot de passe trop faible" : err.code || err.message), 5000); }
       e.target.disabled = false;
     } }, "Créer le compte")),
-    el("p", { class: "hint" }, "Communique-lui son e-mail et ce mot de passe provisoire ; il pourra le changer via « Mot de passe oublié » (bouton 🔑). Ensuite, donne-lui un rôle et un chantier dans sa fiche ci-dessous.")
+    el("p", { class: "hint" }, "Communique-lui son e-mail et ce mot de passe provisoire ; il pourra le changer via « Mot de passe oublié » (bouton 🔑). Le rôle choisi s’applique sur le chantier sélectionné (modifiable ensuite dans sa fiche).")
   );
-  app.append(make, filt, bulk, tbl);
+  app.append(make, filt, bulk, tbl); syncRole();
   app.insertBefore(coBox, app.firstChild); drawCo(); draw();
 }
 

@@ -80,7 +80,7 @@ async function addReservePhotos(r, c, phase, files) {
       try { comp = await compressPhoto(f); } catch { toast("Image illisible : " + f.name); continue; }
       await storeReservePhoto(c, r, phase, comp, await posP, auteur);
     }
-  }, "Traitement de la photo…");
+  }, "Traitement de la photo…", 45000);
   await rerender(); autoFlush();
 }
 
