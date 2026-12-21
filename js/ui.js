@@ -535,9 +535,13 @@ function viewMap(c) {
 
   /* Ajouter un point en touchant la carte */
   const placeDraft = (ll) => {
-    const st = { gamme: "", taille: "", variante: "", option: "", sens: "" }, coords = el("div", { class: "hint" }), idv = el("div", { class: "hint" });
+    const st = { gamme: "", taille: "", variante: "", option: "", sens: "", spec: "" }, coords = el("div", { class: "hint" }), idv = el("div", { class: "hint" });
     const showId = () => idv.replaceChildren("ID : ", el("b", {}, mastId({ ...st, num: nextNum(c.id) }) || "incomplet"));
-    const ident = identFields(c, st, showId);
+    const ident = el("div"), mkIdent = () => ident.replaceChildren(identFields(c, st, showId));
+    const modeles = c.modeles || [];
+    const modSel = modeles.length ? el("select", { style: "margin-bottom:6px", onchange: (e) => { const m = modeles.find((x) => x.id === e.target.value); Object.assign(st, { gamme: "", taille: "", variante: "", option: "", sens: "", spec: "" }, m ? { gamme: m.gamme, taille: m.taille, variante: m.variante, option: m.option, sens: m.sens || "", spec: m.spec || "" } : {}); mkIdent(); showId(); } },
+      el("option", { value: "" }, "— Modèle du chantier —"), ...modeles.map((m) => el("option", { value: m.id }, modelLabel(m)))) : null;
+    mkIdent();
     const upd = () => { const q = draft.getLatLng(); coords.textContent = `${q.lat.toFixed(6)}, ${q.lng.toFixed(6)} — déplace le point pour affiner`; };
     const create = async () => {
       if (!mastComplete(st)) return toast("Renseigne tous les champs de l’ID (gamme, taille, variante, option)");
@@ -548,7 +552,7 @@ function viewMap(c) {
     const res = addKind === "res";
     const pop = res ? el("div", { class: "pop" }, el("b", {}, "Nouvelle réserve"), coords,
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: toRes }, "⚠️ Créer la réserve ici"), el("button", { type: "button", class: "small", onclick: () => setAdding(false) }, "Annuler")))
-    : el("div", { class: "pop" }, el("b", {}, "Nouveau point"), ident, idv, coords,
+    : el("div", { class: "pop" }, el("b", {}, "Nouveau point"), modSel, ident, idv, coords,
       el("div", { class: "btns" }, el("button", { type: "button", class: "primary small", onclick: create }, "✅ Candélabre"),
         el("button", { type: "button", class: "small", onclick: () => { const q = draft.getLatLng(); setAdding(false); selId = null; mapSel[c.id] = null; draw(); openSub({ t: "rnew", poleId: "-", lat: q.lat.toFixed(7), lng: q.lng.toFixed(7) }); } }, "⚠️ Réserve")));
     L.DomEvent.disableClickPropagation(pop);
@@ -760,21 +764,6 @@ function viewInfos(c) {
       field("Installateur / entreprise titulaire", "poseur"), field("Début prévisionnel", "debut", "date"), field("Fin prévisionnelle", "fin", "date"),
       field("Nombre de candélabres à installer", "prevu", "number", { min: 0, inputmode: "numeric" }))));
 
-  /* Pastilles de couleur : repères propres à ce chantier (ex. vert = arceau de sécurité) */
-  if (canAdmin(c)) {
-    const tagBox = el("div", { class: "card" });
-    const drawTags = () => {
-      c.tags = c.tags || [];
-      tagBox.replaceChildren(el("h2", {}, "🟢 Pastilles de couleur"), el("p", { class: "hint" }, "Repères spécifiques à ce chantier (ex. arceau de sécurité, lentille GEN3…). Chaque candélabre peut en recevoir une ou plusieurs ; elles s’affichent autour du point sur la carte (bouton pastilles pour les masquer)."),
-        ...c.tags.map((t) => el("div", { class: "btns", style: "align-items:center;margin:4px 0" },
-          el("input", { type: "color", value: t.color, style: "width:44px;height:36px;padding:2px;flex:none", onchange: async (e) => { t.color = e.target.value; await saveChantier(c); } }),
-          el("input", { value: t.label, placeholder: "Signification", oninput: async (e) => { t.label = e.target.value; await saveChantier(c); } }),
-          el("button", { type: "button", class: "danger", style: "flex:none", onclick: async () => { if (!confirm(`Supprimer la pastille « ${t.label || "sans nom"} » ?`)) return; c.tags = c.tags.filter((x) => x !== t); for (const p of poles) if (p.chantierId === c.id && (p.tags || []).includes(t.id)) { p.tags = p.tags.filter((i) => i !== t.id); await savePole(p); } await saveChantier(c); drawTags(); } }, "✕"))),
-        el("div", { class: "btns" }, el("button", { type: "button", onclick: async () => { const pal = ["#2e9e44", "#e53935", "#1e88e5", "#8e24aa", "#fdd835", "#00acc1"]; c.tags.push({ id: uid(), color: pal[c.tags.length % pal.length], label: "" }); await saveChantier(c); drawTags(); } }, "＋ Ajouter une pastille")));
-    };
-    drawTags(); app.append(tagBox);
-  }
-
   /* Logo du client : repris dans tous les rapports (dossier photo, plan) */
   const logoBox = el("div", { class: "card" });
   const drawLogo = () => {
@@ -890,6 +879,21 @@ function viewInfos(c) {
     });
   };
   drawSteps();
+  /* Pastilles de couleur : repères propres à ce chantier (ex. vert = arceau de sécurité) */
+  if (canAdmin(c)) {
+    const tagBox = el("div", { class: "card" });
+    const drawTags = () => {
+      c.tags = c.tags || [];
+      tagBox.replaceChildren(el("h2", {}, "🟢 Pastilles de couleur"), el("p", { class: "hint" }, "Repères spécifiques à ce chantier (ex. arceau de sécurité, lentille GEN3…). Chaque candélabre peut en recevoir une ou plusieurs ; elles s’affichent autour du point sur la carte (bouton pastilles pour les masquer)."),
+        ...c.tags.map((t) => el("div", { class: "btns", style: "align-items:center;margin:4px 0" },
+          el("input", { type: "color", value: t.color, style: "width:44px;height:36px;padding:2px;flex:none", onchange: async (e) => { t.color = e.target.value; await saveChantier(c); } }),
+          el("input", { value: t.label, placeholder: "Signification", oninput: async (e) => { t.label = e.target.value; await saveChantier(c); } }),
+          el("button", { type: "button", class: "danger", style: "flex:none", onclick: async () => { if (!confirm(`Supprimer la pastille « ${t.label || "sans nom"} » ?`)) return; c.tags = c.tags.filter((x) => x !== t); for (const p of poles) if (p.chantierId === c.id && (p.tags || []).includes(t.id)) { p.tags = p.tags.filter((i) => i !== t.id); await savePole(p); } await saveChantier(c); drawTags(); } }, "✕"))),
+        el("div", { class: "btns" }, el("button", { type: "button", onclick: async () => { const pal = ["#2e9e44", "#e53935", "#1e88e5", "#8e24aa", "#fdd835", "#00acc1"]; c.tags.push({ id: uid(), color: pal[c.tags.length % pal.length], label: "" }); await saveChantier(c); drawTags(); } }, "＋ Ajouter une pastille")));
+    };
+    drawTags(); app.append(tagBox);
+  }
+
   app.append(el("div", { class: "card" }, el("h2", {}, "Étapes de pose"),
     el("p", { class: "hint" }, "Ces étapes s’appliquent à tous les candélabres du chantier."), stepsBox,
     el("div", { class: "btns" }, el("button", { type: "button", onclick: async () => {
