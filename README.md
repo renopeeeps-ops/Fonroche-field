@@ -129,19 +129,21 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'super'));
     }
     function chant(id) { return get(/databases/$(database)/documents/chantiers/$(id)).data; }
-    function isMember(id) { return signed() && request.auth.uid in chant(id).get('memberIds', []); }
+    function myCo() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('company', '-'); }
+    function isMember(id) { return signed() && (request.auth.uid in chant(id).get('memberIds', []) || myCo() in chant(id).get('companyIds', [])); }
 
     match /users/{u} {
       allow read: if signed();
       allow write: if signed();   // à durcir par le service informatique
     }
     match /chantiers/{id} {
-      allow read: if isSuper() || (signed() && request.auth.uid in resource.data.get('memberIds', []));
+      allow read: if isSuper() || (signed() && (request.auth.uid in resource.data.get('memberIds', []) || myCo() in resource.data.get('companyIds', [])));
       allow create: if signed();
-      allow update, delete: if isSuper() || (signed() && resource.data.get('members', {}).get(request.auth.uid, '') == 'admin');
+      allow update: if isSuper() || (signed() && (resource.data.get('members', {}).get(request.auth.uid, '') in ['admin', 'poseur'] || myCo() in resource.data.get('companyIds', [])));
+      allow delete: if isSuper() || (signed() && resource.data.get('members', {}).get(request.auth.uid, '') == 'admin');
     }
     match /poles/{id} {
-      allow read: if isSuper() || (signed() && (request.auth.uid in resource.data.get('assign', []) || isMember(resource.data.chantierId)));
+      allow read: if isSuper() || (signed() && (request.auth.uid in resource.data.get('assign', []) || myCo() in resource.data.get('assignCo', []) || isMember(resource.data.chantierId)));
       allow write: if signed();
     }
     match /pmeta/{id} { allow read, write: if signed(); }

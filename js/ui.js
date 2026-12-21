@@ -623,11 +623,16 @@ function identCard(c, p, host) {
       return el("button", { type: "button", disabled: !editable, style: `flex:none;border:2px solid ${t.color};${on ? `background:${t.color};color:#fff` : ""}`, onclick: async () => { p.tags = on ? p.tags.filter((i) => i !== t.id) : [...(p.tags || []), t.id]; await savePole(p); if (host) refreshView(); else rerender(); } }, t.label || "(sans nom)"); }))) : null,
     editable ? null : el("p", { class: "hint" }, "Modifiable par un administrateur du chantier."));
 }
-function mastCreateDialog(c, title, onOk, withCount = false) { // demande tout le type du mât (obligatoire) avant de créer le ou les points
-  const st = { gamme: "", taille: "", variante: "", option: "", sens: "" }, cnt = el("input", { type: "number", min: 1, max: 500, value: 10, inputmode: "numeric" });
+const modelLabel = (m) => mastId({ ...m, num: "N" }) || "modèle incomplet";
+function mastCreateDialog(c, title, onOk, withCount = false, preset = null, noModels = false) { // demande tout le type du mât (obligatoire) avant de créer le ou les points ; liste déroulante des modèles du chantier
+  const st = { gamme: "", taille: "", variante: "", option: "", sens: "", spec: "", ...(preset || {}) }, cnt = el("input", { type: "number", min: 1, max: 500, value: 10, inputmode: "numeric" });
   const prev = el("div", { class: "hint" });
   const upd = () => { prev.replaceChildren("ID du premier point : ", el("b", {}, mastId({ ...st, num: nextNum(c.id) }) || "incomplet")); };
-  const ov = el("div", { class: "modal-ov" }, el("div", { class: "modal" }, el("h2", {}, title), identFields(c, st, upd),
+  const modeles = noModels ? [] : (c.modeles || []);
+  const modSel = modeles.length ? el("label", {}, "Modèle du chantier", el("select", { onchange: (e) => { const m = modeles.find((x) => x.id === e.target.value); ov.remove(); mastCreateDialog(c, title, onOk, withCount, m || null, noModels); } },
+    el("option", { value: "" }, "— Autre (saisie manuelle) —"), ...modeles.map((m) => el("option", { value: m.id, selected: !!preset && preset.id === m.id }, modelLabel(m))))) : null;
+  if (preset && preset.id) { st.id = undefined; }
+  const ov = el("div", { class: "modal-ov" }, el("div", { class: "modal" }, el("h2", {}, title), modSel, identFields(c, st, upd),
     withCount ? el("label", {}, "Nombre à créer", cnt) : null, prev,
     el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: async () => {
       if (!mastComplete(st)) return toast("Renseigne tous les champs de l’ID (gamme, taille, variante, option)");
@@ -830,13 +835,19 @@ function viewInfos(c) {
     el("p", { class: "hint" }, "Depuis Excel : Enregistrer sous → CSV. Les colonnes identifiant, latitude, longitude, modèle et n° AGL sont repérées automatiquement ; toutes les autres deviennent des champs supplémentaires (adresse, puissance, lot, zone…) que tu pourras afficher et filtrer."),
     el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: () => csvIn.click() }, "📥 Choisir un fichier CSV"), el("button", { type: "button", onclick: downloadCsvTemplate }, "Télécharger un modèle"), csvIn)));
 
-  /* Création en série */
-  app.append(el("div", { class: "card" }, el("h2", {}, "Créer des candélabres en série"),
-    el("p", { class: "hint" }, "Tous créés avec la même gamme / taille / variante / option ; le numéro s’incrémente automatiquement. Ils sont créés sans position : tu les placeras sur le terrain ou depuis la carte."),
-    el("div", { class: "btns" }, el("button", { class: "primary", type: "button", onclick: () => mastCreateDialog(c, "Créer des candélabres en série", async (st, n) => {
-      for (let i = 0; i < n; i++) { const p = newPoleM(c.id, st); await savePole(p); poles.push(p); }
-      toast(`${n} candélabre(s) créé(s)`); go(`#/c/${c.id}/list`);
-    }, true) }, "Créer…"))));
+  /* Modèles de candélabres : définis au début du chantier, proposés ensuite dans une liste déroulante à chaque création de point */
+  const modBox = el("div", { class: "card" });
+  const drawMod = () => {
+    c.modeles = c.modeles || [];
+    modBox.replaceChildren(el("h2", {}, "📐 Modèles de candélabres"),
+      el("p", { class: "hint" }, "Les types de mâts utilisés sur ce chantier. Quand tu crées un point, tu choisis simplement un modèle dans une liste (le numéro s’incrémente tout seul)."),
+      ...(c.modeles.length ? c.modeles.map((m) => el("div", { class: "row", style: "margin-bottom:6px;align-items:center" }, el("b", { style: "flex:1" }, modelLabel(m)),
+        el("button", { type: "button", class: "small danger", style: "flex:none", onclick: async () => { if (!confirm("Retirer ce modèle de la liste ? (les candélabres déjà créés ne changent pas)")) return; c.modeles = c.modeles.filter((x) => x !== m); await saveChantier(c); drawMod(); } }, "✕"))) : [el("p", { class: "hint" }, "Aucun modèle pour l’instant.")]),
+      el("div", { class: "btns" }, el("button", { type: "button", class: "primary", onclick: () => mastCreateDialog(c, "＋ Nouveau modèle", async (st) => {
+        const { gamme, taille, variante, option, sens, spec } = st; c.modeles.push({ id: uid(), gamme, taille, variante, option, sens: sens || "", spec: spec || "" }); await saveChantier(c); drawMod();
+      }, false, null, true) }, "＋ Ajouter un modèle")));
+  };
+  drawMod(); app.append(modBox);
 
   /* Champs supplémentaires */
   const champsBox = el("div");

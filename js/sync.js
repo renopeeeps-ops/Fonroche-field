@@ -127,7 +127,7 @@ const Sync = (() => {
   const sub = (name, q, soft) => q.onSnapshot(
     (snap) => { chain = chain.then(() => handle(name, snap, soft)).catch((e) => console.error("Synchro", e)); },
     (err) => { console.warn("Écoute", name, err); errMsg = err && err.code || "erreur"; badge();
-      if (err && err.code === "permission-denied") toast("⚠️ Accès refusé sur « " + name + " » : les règles Firestore ne couvrent pas cette collection (voir README)", 9000); });
+      if (err && err.code === "permission-denied") toast("⚠️ Accès refusé sur « " + name + " » : les règles Firestore refusent la lecture à ce compte (voir README : règles à jour, accès par entreprise compris)", 9000); });
   /* Fiche personnelle ; le tout premier compte devient super-administrateur */
   async function ensureProfile() {
     try {
