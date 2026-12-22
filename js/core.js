@@ -57,7 +57,7 @@ const fileSafe = (s) => String(s || "").replace(/[\\/:*?"<>|]+/g, " ").replace(/
 const frDate = (d) => {
   if (!d) return "";
   const x = new Date(d); if (isNaN(x)) return String(d);
-  return x.toLocaleDateString("fr-FR") + (String(d).length > 10 ? " " + x.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "");
+  return x.toLocaleDateString(locale()) + (String(d).length > 10 ? " " + x.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) : "");
 };
 
 function el(tag, attrs = {}, ...kids) {

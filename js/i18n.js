@@ -36,13 +36,43 @@ const DICT = {
 const I18N = { lang: (() => { try { return localStorage.getItem("sc-lang") || ""; } catch { return ""; } })() };
 if (!LANGS[I18N.lang]) I18N.lang = (navigator.language || "fr").slice(0, 2); if (!LANGS[I18N.lang]) I18N.lang = "fr";
 const _idx = { fr: -1, en: 0, es: 1, de: 2 };
-function trCore(s) { // traduit un texte exact (sans les emojis/espaces de début, ni ponctuation finale)
-  if (I18N.lang === "fr" || !s) return s;
-  const m = /^([^\p{L}\p{N}]*)([\s\S]*?)(\s*[:….]*\s*)$/u.exec(s); if (!m) return s;
-  const e = DICT[m[2]] || DICT[m[2] + (m[3].includes(".") ? "." : "")]; const v = e && e[_idx[I18N.lang]];
-  return v ? m[1] + v + m[3] : s;
+let _pats = null;
+function patterns() { // clés à trous « {} » : reconnues dans les textes construits par l'application
+  if (_pats) return _pats; _pats = [];
+  for (const k in DICT) {
+    if (!k.includes("{}") || (k.replaceAll("{}", "").match(/\p{L}/gu) || []).length < 4) continue;
+    const re = k.split("{}").map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("([\\s\\S]*?)");
+    _pats.push([new RegExp("^" + re + "$"), DICT[k], k.replaceAll("{}", "").length]);
+  }
+  _pats.sort((a, b) => b[2] - a[2]); return _pats;
 }
-function t(s, p) { let r = I18N.lang === "fr" ? s : (DICT[s] && DICT[s][_idx[I18N.lang]]) || trCore(s); if (p) for (const k in p) r = r.replaceAll("{" + k + "}", p[k]); return r; }
+function look(s, i, depth) { // traduction d'un texte entier, ou null
+  if (DICT[s]) return DICT[s][i];
+  for (const [re, v] of patterns()) { const m = re.exec(s); if (m) { let n = 0; return v[i].replace(/\{\}/g, () => { const x = m[++n] ?? ""; return depth < 2 ? tr(x, depth + 1) : x; }); } }
+  return null;
+}
+function tr(s, depth = 0) {
+  if (I18N.lang === "fr" || !s) return s;
+  const i = _idx[I18N.lang], lead = /^\s*/.exec(s)[0], trail = /\s*$/.exec(s)[0], core = s.trim();
+  if (!core || !/\p{L}/u.test(core)) return s;
+  let v = look(core, i, depth);
+  if (v == null) { const m = /^([^\p{L}\p{N}«({]*)([\s\S]*?)(\s*[:….*–]*)$/u.exec(core); if (m && (m[1] || m[3])) { const w = look(m[2], i, depth) ?? look(m[2] + m[3].trim(), i, depth); if (w != null) v = m[1] + w + (w.endsWith(m[3].trim()) ? "" : m[3]); } }
+  if (v == null && core.includes(" · ")) v = core.split(" · ").map((x) => tr(x, depth + 1)).join(" · ");
+  return v == null ? s : lead + v + trail;
+}
+const trCore = (s) => tr(s);
+function t(s, p) { let r = tr(s); if (p) for (const k in p) r = r.replaceAll("{" + k + "}", p[k]); return r; }
+const locale = () => ({ fr: "fr-FR", en: "en-GB", es: "es-ES", de: "de-DE" })[I18N.lang];
+for (const fn of ["alert", "confirm", "prompt"]) { const o = window[fn].bind(window); window[fn] = (msg, ...r) => o(typeof msg === "string" ? msg.split("\n").map((x) => tr(x)).join("\n") : msg, ...r); }
+// PDF : tous les textes écrits par jsPDF sont traduits
+function patchPdf() {
+  const J = window.jspdf && window.jspdf.jsPDF; if (!J || J.__tr) return; J.__tr = true;
+  J.API.events.push(["initialized", function () {
+    const text = this.text, split = this.splitTextToSize, conv = (x) => Array.isArray(x) ? x.map(conv) : typeof x === "string" ? tr(x) : x;
+    this.text = function (a, ...r) { return typeof a === "number" ? text.call(this, a, r[0], conv(r[1]), ...r.slice(2)) : text.call(this, conv(a), ...r); };
+    this.splitTextToSize = function (a, ...r) { return split.call(this, typeof a === "string" ? tr(a) : a, ...r); };
+  }]);
+}
 const _orig = new WeakMap(); // nœud ou élément -> texte français d'origine
 const ATTRS = ["placeholder", "title", "aria-label"];
 function trNode(n) {
@@ -53,12 +83,16 @@ function trNode(n) {
     const out = I18N.lang === "fr" ? src : trCore(src); n._tr = out; if (out !== cur) n.nodeValue = out;
   } else if (n.nodeType === 1) {
     if (/^(SCRIPT|STYLE)$/.test(n.nodeName)) return;
-    for (const a of ATTRS) if (n.hasAttribute(a)) { let o = _orig.get(n) || {}; const cur = n.getAttribute(a); if (o[a] === undefined || o["_" + a] !== cur) o[a] = cur; const out = I18N.lang === "fr" ? o[a] : trCore(o[a]); o["_" + a] = out; _orig.set(n, o); if (out !== cur) n.setAttribute(a, out); }
+    if (n.nodeName === "OPTION" && !n.hasAttribute("value")) n.setAttribute("value", n.textContent);
+    trAttrs(n);
     n.childNodes.forEach(trNode);
   }
 }
+function trAttrs(n) {
+    for (const a of ATTRS) if (n.hasAttribute(a)) { let o = _orig.get(n) || {}; const cur = n.getAttribute(a); if (o[a] === undefined || o["_" + a] !== cur) o[a] = cur; const out = I18N.lang === "fr" ? o[a] : trCore(o[a]); o["_" + a] = out; _orig.set(n, o); if (out !== cur) n.setAttribute(a, out); }
+}
 let _busy = false;
-const _mo = new MutationObserver((ms) => { if (_busy) return; _busy = true; try { for (const m of ms) { if (m.type === "childList") m.addedNodes.forEach(trNode); else if (m.type === "characterData") trNode(m.target); } } finally { _busy = false; } });
+const _mo = new MutationObserver((ms) => { if (_busy) return; _busy = true; try { for (const m of ms) { if (m.type === "childList") m.addedNodes.forEach(trNode); else if (m.type === "characterData") trNode(m.target); else if (m.type === "attributes") trAttrs(m.target); } } finally { _busy = false; } });
 function setLang(l) {
   if (!LANGS[l]) return; I18N.lang = l; try { localStorage.setItem("sc-lang", l); } catch {}
   document.documentElement.lang = l; _busy = true; try { trNode(document.body); } finally { _busy = false; }
@@ -67,6 +101,7 @@ function setLang(l) {
 document.addEventListener("DOMContentLoaded", () => {
   const s = document.getElementById("langSel");
   if (s) { for (const [k, v] of Object.entries(LANGS)) s.append(new Option(v, k)); s.value = I18N.lang; s.onchange = () => setLang(s.value); }
-  _mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+  patchPdf();
+  _mo.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
   document.documentElement.lang = I18N.lang; trNode(document.body);
 });

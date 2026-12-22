@@ -1,3 +1,4 @@
+const trCsv = (v) => (typeof v === "string" && I18N.lang !== "fr" && DICT[v] ? t(v) : v);
 /* ==========================================================================
    Exports : CSV (avec n° AGL), dossier photographique PDF, structure JSON.
    ========================================================================== */
@@ -20,7 +21,7 @@ function buildCsv(c, ids) {
       ...allSteps(c).flatMap((st) => { if ((st.kind === "gw" && !p.gw) || (st.kind === "qr2" && !isVD(p))) return ["", ""]; const s = p.steps[st.id]; return [s && s.date ? frDate(s.date) : "", s ? s.photoIds.length : 0]; }),
       reservesOfPole(p.id).filter(isOpenRes).length, reservesOfPole(p.id).length, p.notes]);
   }
-  return "﻿" + rows.map((r) => r.map(esc).join(";")).join("\r\n");
+  return "﻿" + rows.map((r) => r.map((v) => esc(trCsv(v))).join(";")).join("\r\n");
 }
 async function exportCsv(c, ids) {
   const blob = new Blob([buildCsv(c, ids)], { type: "text/csv;charset=utf-8" });
@@ -42,7 +43,7 @@ function buildReservesCsv(c) {
       frDate(r.created), r.createdBy, last ? `${last.action} (${frDate(last.date)}${last.auteur ? ", " + last.auteur : ""})` : "", pos ? pos.lat : "", pos ? pos.lng : "",
       metasOfReserve(r.id, "constat").length, metasOfReserve(r.id, "correction").length]);
   }
-  return "\ufeff" + rows.map((r) => r.map(csvEsc).join(";")).join("\r\n");
+  return "\ufeff" + rows.map((r) => r.map((v) => csvEsc(trCsv(v))).join(";")).join("\r\n");
 }
 async function exportReservesCsv(c) {
   const blob = new Blob([buildReservesCsv(c)], { type: "text/csv;charset=utf-8" });
@@ -137,7 +138,7 @@ async function buildDossierPdf(c, setMsg, ids) {
     ["Période", [c.debut && frDate(c.debut), c.fin && frDate(c.fin)].filter(Boolean).join(" → ")], ["Édité le", frDate(today())]];
   drawClientLogo(doc, c, PW - M - 45, y, 45, 20, true);
   let iy = y + 22;
-  for (const [k, v] of info) if (v) { doc.text(`${k} : ${v}`, M + 42, iy); iy += 4.8; }
+  for (const [k, v] of info) if (v) { doc.text(`${t(k)}${I18N.lang === "fr" ? " " : ""}: ${v}`, M + 42, iy); iy += 4.8; }
   y = Math.max(y + 34 * 434 / 600, iy) + 6;
   doc.setDrawColor(...INK).setLineWidth(0.5).line(M, y, PW - M, y); y += 7;
   doc.setFont("helvetica", "bold").setFontSize(11).setTextColor(...INK)

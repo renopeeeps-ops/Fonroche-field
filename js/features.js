@@ -201,7 +201,8 @@ function pvEditor(c, done) {
     return { date: date.value, obs: obs.value.trim(), resIds: [...sel], client: sg(nomC, padC, pv.client), fonroche: sg(nomF, padF, pv.fonroche), updated: nowIso() };
   };
   const save = async () => { c.pv = collect(); await saveChantier(c); done && done(); };
-  box.append(el("h2", {}, "📝 PV de réception"),
+  const add = (...x) => box.append(...x.filter(Boolean));
+  add(el("h2", {}, "📝 PV de réception"),
     el("label", {}, "Date de réception", date), el("label", {}, "Observations", obs),
     el("h3", {}, "Réserves émises à la réception"),
     el("p", { class: "hint" }, "Chaque réserve cochée est jointe au PV avec sa photo, son commentaire et sa localisation."),
