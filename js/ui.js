@@ -45,6 +45,7 @@ function photoThumb(m, caption, onDelete, replaceM) { // vignette : photo locale
   const img = el("img", { alt: "" });
   const box = el("div", { class: "photo" }, img, m.lat !== "" && m.lat != null ? el("span", { class: "gps" }, "📍") : null,
     onDelete ? el("button", { class: "x", type: "button", "aria-label": "Supprimer la photo", onclick: (ev) => { ev.stopPropagation(); onDelete(); } }, "✕") : null,
+    replaceM ? el("button", { class: "x ann", type: "button", "aria-label": "Annoter la photo", title: "Dessiner ou écrire sur la photo", onclick: (ev) => { ev.stopPropagation(); annotatePhoto(replaceM).catch((e) => toast("⚠️ " + (e.message || e))); } }, "✏️") : null,
     replaceM ? el("button", { class: "x rep", type: "button", "aria-label": "Remplacer la photo", title: "Remplacer la photo (le fichier Drive est remplacé)", onclick: (ev) => { ev.stopPropagation(); const f = el("input", { type: "file", accept: "image/*" });
       f.onchange = async () => { if (!f.files[0]) return; try { await withBusy(() => replacePhoto(replaceM, f.files[0]), "Remplacement…"); toast("Photo remplacée"); await rerender(); autoFlush(); } catch (e) { toast("⚠️ " + e.message); } }; f.click(); } }, "↻") : null);
   let url = null;
@@ -187,10 +188,11 @@ function viewChantier(c, tab) {
   setHeader(c.nom || "Chantier sans nom", `${c.commune ? c.commune + " · " : ""}${s.done}/${s.planned} terminés · ${s.pct} %${nOpen ? " · " + nOpen + " réserve" + (nOpen > 1 ? "s" : "") : ""}`, "#/");
   const app = $("#app");
   app.append(el("nav", { class: "tabs" },
-    ...[["map", "🗺️ Carte"], ["list", "📋 Liste"], ["reserves", "⚠️ Réserves" + (nOpen ? ` (${nOpen})` : "")], ...(canAdmin(c) ? [["infos", "⚙️ Chantier"]] : [])].map(([k, l]) => el("a", { href: `#/c/${c.id}/${k}`, class: tab === k ? "on" : "" }, l))));
+    ...[["map", "🗺️ Carte"], ["list", "📋 Liste"], ["reserves", "⚠️ Réserves" + (nOpen ? ` (${nOpen})` : "")], ["gallery", "🖼️ Galerie"], ...(canAdmin(c) ? [["infos", "⚙️ Chantier"]] : [])].map(([k, l]) => el("a", { href: `#/c/${c.id}/${k}`, class: tab === k ? "on" : "" }, l))));
   setTimeout(() => { moveAlerts(c); datesPrompt(c); }, 400);
   if (tab === "reserves") return viewReserves(c);
   if (tab === "list") return viewList(c);
+  if (tab === "gallery") return viewGallery(c);
   if (tab === "infos" && canAdmin(c)) return viewInfos(c);
   return viewMap(c);
 }
@@ -902,6 +904,7 @@ function viewInfos(c) {
 
   /* Exports */
   const sFile = el("input", { type: "file", hidden: true, accept: "application/json" });
+  app.append(pvCard(c));
   app.append(el("div", { class: "card" }, el("h2", {}, "Exports"),
     el("div", { class: "btns" },
       el("button", { class: "primary", type: "button", onclick: () => exportCsv(c) }, "📊 Export CSV (avec n° AGL)"),
