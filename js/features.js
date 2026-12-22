@@ -2,15 +2,15 @@
 (function () {
   const st = document.createElement("style");
   st.textContent = `
-#annot{position:fixed;inset:0;z-index:5000;background:#111;display:flex;flex-direction:column;color:#fff}
-#annot .bar{display:flex;flex-wrap:wrap;gap:6px;padding:8px;background:#1d1d1d;align-items:center;justify-content:center}
-#annot .bar button{background:#333;color:#fff;border:2px solid transparent;border-radius:10px;padding:8px 12px;font-size:1rem;min-height:44px}
-#annot .bar button.on{border-color:#e8833a;background:#4a3320}
-#annot .bar button.ok{background:#e8833a;font-weight:700}
+#annot{position:fixed;left:0;top:0;width:100%;height:100vh;height:100dvh;overflow:hidden;z-index:5000;background:#111;display:flex;flex-direction:column;color:#fff}
+#annot .abar{flex:none;height:auto;background:#1d1d1d;border-radius:0;max-height:34vh;overflow:auto;display:flex;flex-wrap:wrap;gap:6px;padding:8px;background:#1d1d1d;align-items:center;justify-content:center}
+#annot .abar button{background:#333;color:#fff;border:2px solid transparent;border-radius:10px;padding:4px 10px;font-size:.95rem;min-height:40px;width:auto}
+#annot .abar button.on{border-color:#e8833a;background:#4a3320}
+#annot .abar button.ok{background:#e8833a;font-weight:700}
 #annot .sw{width:36px;height:36px;border-radius:50%;padding:0!important;border:3px solid #555!important;min-height:0!important}
 #annot .sw.on{border-color:#fff!important}
-#annot .stage{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:6px}
-#annot canvas{max-width:100%;max-height:100%;touch-action:none;background:#000}
+#annot .stage{flex:1 1 0;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:4px}
+#annot canvas{touch-action:none;background:#000;flex:none}
 .photo .x.ann{top:auto;bottom:3px}
 .bell{position:relative;background:none;border:0;color:#fff;font-size:1.3rem;padding:6px 8px;cursor:pointer}
 .bell b{position:absolute;top:0;right:0;background:#e53935;color:#fff;border-radius:10px;font-size:.7rem;min-width:18px;height:18px;line-height:18px;text-align:center;padding:0 4px}
@@ -18,6 +18,7 @@
 .nitem.new{border-left:5px solid #e8833a;font-weight:600}
 .gal{display:flex;flex-wrap:wrap;gap:10px}
 .gitem{width:112px}.gitem .cap{font-size:.72rem;line-height:1.2;margin-top:3px;color:#555;word-break:break-word}
+.annot-open{overflow:hidden}
 .sigpad{border:2px dashed #999;border-radius:10px;background:#fff;touch-action:none;width:100%;height:150px;display:block}
 .pvres{display:flex;gap:8px;align-items:flex-start;margin:6px 0}.pvres input{width:22px;flex:none;margin-top:3px}
 `;
@@ -66,11 +67,11 @@ async function annotatePhoto(m) {
   const COLS = ["#e53935", "#fdd835", "#1e88e5", "#43a047", "#ffffff", "#000000"];
   const SZ = [["Fin", 0.003], ["Moyen", 0.006], ["Épais", 0.011]];
   const ov = el("div", { id: "annot" },
-    el("div", { class: "bar" }, ...T.map(([k, l]) => (toolBtns[k] = mk(l, () => setTool(k)))),
+    el("div", { class: "abar" }, ...T.map(([k, l]) => (toolBtns[k] = mk(l, () => setTool(k)))),
       ...COLS.map((c) => { const b = mk("", () => { color = c; colBtns.forEach((x) => x.classList.toggle("on", x === b)); }, "sw"); b.style.background = c; colBtns.push(b); return b; }),
       ...SZ.map(([l, v]) => { const b = mk(l, () => { wk = v; szBtns.forEach((x) => x.classList.toggle("on", x === b)); }); szBtns.push(b); return b; })),
     el("div", { class: "stage" }, cv),
-    el("div", { class: "bar" },
+    el("div", { class: "abar" },
       mk("↶ Annuler le dernier", () => { ops.pop(); render(); }), mk("🗑️ Tout effacer", () => { ops = []; render(); }),
       orig ? mk("⟲ Revenir à l’original", async () => { if (!confirm("Remplacer par la photo d’origine (sans dessin) ?")) return; base = await bmp(new Blob([orig.buf], { type: orig.type || "image/jpeg" })); ops = []; render(); }) : null,
       mk("Fermer", () => ov.remove()),
@@ -84,8 +85,11 @@ async function annotatePhoto(m) {
           toast("Photo annotée enregistrée"); await rerender(); autoFlush();
         } catch (e) { console.error(e); toast("⚠️ Enregistrement impossible : " + (e.message || e)); }
       }, "ok")));
+  const fit = () => { const s = ov.querySelector(".stage"); if (!s.clientWidth) return; const k = Math.min((s.clientWidth - 8) / W, (s.clientHeight - 8) / H); cv.style.width = Math.floor(W * k) + "px"; cv.style.height = Math.floor(H * k) + "px"; };
+  const onR = () => { if (!ov.isConnected) return window.removeEventListener("resize", onR); fit(); }; window.addEventListener("resize", onR);
+  document.body.classList.add("annot-open"); new MutationObserver((_, o) => { if (!ov.isConnected) { document.body.classList.remove("annot-open"); o.disconnect(); } }).observe(document.body, { childList: true });
   setTool("pen"); colBtns[0].classList.add("on"); szBtns[1].classList.add("on"); render();
-  document.body.append(ov);
+  document.body.append(ov); fit(); requestAnimationFrame(fit);
 }
 
 /* ============================ Centre de notifications ============================ */
@@ -220,7 +224,7 @@ async function buildPvPdf(c, setMsg) {
   const para = (t, size = 10, color = INK) => { doc.setFont("helvetica", "normal").setFontSize(size).setTextColor(...color); for (const ln of doc.splitTextToSize(t, PW - 2 * M)) { need(5); doc.text(ln, M, y); y += 4.6; } };
   try { doc.addImage(window.LOGO_DATA, "PNG", M, y, 34, 34 * 434 / 600); } catch {}
   drawClientLogo(doc, c, PW - M - 45, y, 45, 20, true);
-  y += 26;
+  y += 36;
   doc.setFont("helvetica", "bold").setFontSize(18).setTextColor(...INK).text("PROCÈS-VERBAL DE RÉCEPTION", M, y); y += 8;
   doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(...MUT);
   for (const ln of [c.nom || "Chantier", [c.commune, c.client].filter(Boolean).join(" · "), c.codeAffaire ? "Code affaire : " + c.codeAffaire : "", "Date de réception : " + (pv.date ? frDate(pv.date) : "—")].filter(Boolean)) { doc.text(ln, M, y); y += 5; }
